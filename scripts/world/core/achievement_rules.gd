@@ -44,6 +44,10 @@ const RULES: Array[Dictionary] = [
 	# Bola beaten in both of his rooms (ST13 0x5B1, ST12 0x5B3); the flags last until the story byte changes.
 	{"id": "83070", "flags": [0x5B1, 0x5B3]},
 	{"id": "83092", "flags": [0x6F]},
+	# Parabola gun repaired (ST18 0x800F9D28), which ends the Glyde battle.
+	{"id": "83084", "flags": [0x2E]},
+	{"id": "83154", "messages": [["ST0A", 19]]},
+	{"id": "83156", "messages": [["ST05", 54], ["ST05", 55], ["ST05", 56], ["ST05", 57], ["ST05", 58], ["ST05", 59]]},
 ]
 # Boss challenges: a fight runs from the boss gauge binding to the boss death flag, or without a "flag" to the gauge actor's hit points going below zero ("defeat" is then awarded too). "armor" is the lowest forbidden body armour (default any), "shoes" a forbidden pair, "after" a flag the fight needs at its end, "group" a [class, count] whose actors must all fall. A key "STxx:class" picks the fight by the gauge actor's class where a stage has several. "minimal" = buster only, no armour, no healing; "damageless" = no damage. Both need license class S (game block +0x16: 0 C, 1 B, 2 A, 3 S, 4 SS).
 const LICENSE_S := 3
@@ -63,6 +67,8 @@ const FIGHTS := {
 	"ST28:81": {"flag": 0x4E, "defeat": "83099", "minimal": "83100", "damageless": "83101"},
 	"ST28:72": {"flag": 0x53, "defeat": "83102", "minimal": "83103", "damageless": "83104"},
 	"ST37": {"group": [118, 3], "defeat": "83086", "minimal": "83087", "damageless": "83088"},
+	# Klaymoor has no gauge: the fight starts with the class 58 actor, whose death (0x800ED808) sets 0x94 for variant 0 and 0x95 for variant 1.
+	"ST35": {"actor": 58, "either": [0x94, 0x95], "minimal": "83090", "damageless": "83091"},
 	"ST43": {"flag": 0x5B5},
 	"ST58": {},
 	"ST44": {"group": [118, 3]},
@@ -99,6 +105,9 @@ func track_fight() -> void:
 			if stage == GAUNTLET[0]: gauntlet = {"next": 0, "health": player.health, "minimal": true, "damageless": true}
 		gauge_actor = boss
 	gauge_bound = bound
+	if fight.is_empty() and FIGHTS.has(stage) and FIGHTS[stage].has("actor") and not _targets(int(FIGHTS[stage]["actor"])).is_empty():
+		fight = {"key": stage, "stage": stage, "health": player.health, "minimal": true, "damageless": true, "fallen": {}}
+		for flag: int in FIGHTS[stage]["either"]: fight["fallen"][flag] = _flag(flag)
 	if not gauntlet.is_empty():
 		if player.health < 0: gauntlet = {}
 		else: _check_run(gauntlet, {})
@@ -123,12 +132,13 @@ func _award_run(run: Dictionary, ids: Dictionary) -> void:
 	if int(host.native_context.get("native_save_byte16", 0)) < LICENSE_S: return
 	for challenge: String in ["minimal", "damageless"]:
 		if run[challenge] and ids.has(challenge): _award(str(ids[challenge]))
+func _targets(actor_class: int) -> Array: return get_tree().get_nodes_in_group("lock_targets").filter(func(actor: Node) -> bool: return actor.has_method("class_id") and actor.class_id() == actor_class and host.is_ancestor_of(actor))
 func _won(rule: Dictionary, fallen: Dictionary) -> bool:
 	if rule.has("flag"): return _flag(int(rule["flag"]))
+	if rule.has("either"): return rule["either"].any(func(flag: int) -> bool: return _flag(flag) and not fallen.get(flag, true))
 	# A fallen boss keeps -1 hit points (SLES 0x80044020) until the game frees it; the members of a group are lock targets while they live.
 	if rule.has("group"):
-		for actor in get_tree().get_nodes_in_group("lock_targets"):
-			if actor.has_method("class_id") and actor.class_id() == int(rule["group"][0]) and host.is_ancestor_of(actor): fallen[actor.get_instance_id()] = false
+		for actor: Node in _targets(int(rule["group"][0])): fallen[actor.get_instance_id()] = false
 		for id: int in fallen:
 			var actor := instance_from_id(id)
 			if actor != null: fallen[id] = int(actor.health) < 0
