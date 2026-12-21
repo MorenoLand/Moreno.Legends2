@@ -39,25 +39,57 @@ const RULES: Array[Dictionary] = [
 	{"id": "83131", "context": ["native_save_byte44", 0]},
 	{"id": "83132", "context": ["native_save_byte44", 2]},
 	{"id": "83122", "health": 160, "tanks": 20},
+	# Rush Mammoo beaten (ST1D boss death flag).
+	{"id": "83064", "flags": [0x682], "stage": "ST1D"},
 ]
+# Boss challenges: a fight runs from the boss gauge binding to the boss death flag. "minimal" = buster only, no armour, no healing; "damageless" = no damage. Both need license class S (game block +0x16: 0 C, 1 B, 2 A, 3 S, 4 SS).
+const LICENSE_S := 3
+const FIGHTS := {
+	"ST0F": {"flag": 0x583, "minimal": "83062", "damageless": "83063"},
+	"ST1D": {"flag": 0x682, "minimal": "83065", "damageless": "83066"},
+	"ST25": {"flag": 0x589, "minimal": "83068", "damageless": "83069"},
+	"ST14": {"flag": 0x5B5, "minimal": "83074", "damageless": "83075"},
+	"ST4C": {"flag": 0x681, "minimal": "83116", "damageless": "83117"},
+}
 var host: Node3D
 var awarded: Dictionary = {}
 var elapsed := 0.0
+var fight: Dictionary = {}
+var gauge_bound := false
 func configure(gameplay: Node3D) -> void:
 	host = gameplay
 	host.dialogue_box.message_started.connect(_message_started)
 func _process(delta: float) -> void:
+	track_fight()
 	elapsed += delta
 	if elapsed < 0.5: return
 	elapsed = 0.0
 	if not host.playable or host.loading: return
 	evaluate()
+func track_fight() -> void:
+	var stage := _stage(); var player: Node = host.player; var bound: bool = host.game_hud.boss_bound
+	if bound and not gauge_bound and FIGHTS.has(stage) and not _flag(int(FIGHTS[stage]["flag"])): fight = {"stage": stage, "health": player.health, "minimal": true, "damageless": true}
+	gauge_bound = bound
+	if fight.is_empty(): return
+	if fight["stage"] != stage or player.health < 0: fight = {}; return
+	if player.health < int(fight["health"]) or player.infinite_life: fight["damageless"] = false
+	if player.health > int(fight["health"]) or player.infinite_life or player.worn("armor") > 0 or not player.special_action.is_empty(): fight["minimal"] = false
+	fight["health"] = player.health
+	if not _flag(int(FIGHTS[stage]["flag"])): return
+	if int(host.native_context.get("native_save_byte16", 0)) >= LICENSE_S:
+		for challenge: String in ["minimal", "damageless"]:
+			if fight[challenge]: _award(str(FIGHTS[stage][challenge]))
+	fight = {}
+func _stage() -> String: return str(host.manifest_path.get_base_dir().get_file())
+func _flag(flag: int) -> bool:
+	var flags: Dictionary = host.native_context.get("event_flags", {})
+	return bool(flags.get(flag, flags.get(str(flag), false)))
 func evaluate() -> void:
-	var flags: Dictionary = host.native_context.get("event_flags", {}); var stage := str(host.manifest_path.get_base_dir().get_file())
+	var stage := _stage()
 	for rule: Dictionary in RULES:
 		if awarded.has(rule["id"]) or rule.has("messages") or (rule.has("stage") and rule["stage"] != stage): continue
 		var met := true
-		for flag: int in rule.get("flags", []): met = met and bool(flags.get(flag, flags.get(str(flag), false)))
+		for flag: int in rule.get("flags", []): met = met and _flag(flag)
 		if rule.has("zenny"): met = met and host.player.zenny >= int(rule["zenny"])
 		if rule.has("context"): met = met and int(host.native_context.get(rule["context"][0], -1)) == int(rule["context"][1])
 		if rule.has("health"): met = met and host.player.max_health >= int(rule["health"]) and int(host.native_context.get("native_canteen", [0, 0])[1]) >= int(rule["tanks"]) and int(host.native_context.get("native_bottle", [0, 0])[1]) >= int(rule["tanks"])
