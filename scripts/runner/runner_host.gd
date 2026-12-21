@@ -169,6 +169,16 @@ static func attach(parent: Node3D, stage_name: String, area_index: int, context:
 	gameplay.add_child(host)
 	host.start(parent, area_index, int(context["native_save_byte14"]))
 
+## Waits for a host that places the player itself (original_start): the session opens on a thread, and control before it is done would start at the port's spawn.
+static func placed(gameplay: Node) -> void:
+	var host := gameplay.get_node_or_null("RunnerHost")
+	if host == null or not host.original_start or not (host.opening or host.loader != null):
+		return
+	AssetStore._block(AssetStore._stage_title(host.stage))
+	while is_instance_valid(host) and (host.opening or host.loader != null):
+		await AssetStore.get_tree().process_frame
+	AssetStore._unblock()
+
 func start(parent: Node3D, area_index: int, story: int) -> void:
 	level = parent
 	area = area_index

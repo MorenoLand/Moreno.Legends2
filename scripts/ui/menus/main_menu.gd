@@ -445,6 +445,7 @@ func _activate_candidate(candidate: Node3D, previous: Node3D, state: Dictionary,
 	if is_instance_valid(opening): opening._finish(true)
 	if not committing: await _resume(not OS.has_feature("web"))
 	_clear_circle()
+	if not committing: await preload("res://scripts/runner/runner_host.gd").placed(gameplay)
 	if bool(state.get("entry_route", {}).get("flutter_landing", false)) and not committing:
 		if is_instance_valid(docked_hull) and not await preload("res://scripts/world/flutter/flutter_dock.gd").land(gameplay, docked_hull): push_error("Flutter landing sequence failed: " + gameplay.native_scenes.last_error)
 		gameplay.set_meta("native_landing_active", false)
