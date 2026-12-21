@@ -45,7 +45,7 @@ const RULES: Array[Dictionary] = [
 	{"id": "83070", "flags": [0x5B1, 0x5B3]},
 	{"id": "83092", "flags": [0x6F]},
 ]
-# Boss challenges: a fight runs from the boss gauge binding to the boss death flag, or without a "flag" to the gauge actor's hit points going below zero ("defeat" is then awarded too). "armor" is the lowest forbidden body armour (default any), "shoes" a forbidden pair, "after" a flag the fight needs at its end. "minimal" = buster only, no armour, no healing; "damageless" = no damage. Both need license class S (game block +0x16: 0 C, 1 B, 2 A, 3 S, 4 SS).
+# Boss challenges: a fight runs from the boss gauge binding to the boss death flag, or without a "flag" to the gauge actor's hit points going below zero ("defeat" is then awarded too). "armor" is the lowest forbidden body armour (default any), "shoes" a forbidden pair, "after" a flag the fight needs at its end, "group" a [class, count] whose actors must all fall. A key "STxx:class" picks the fight by the gauge actor's class where a stage has several. "minimal" = buster only, no armour, no healing; "damageless" = no damage. Both need license class S (game block +0x16: 0 C, 1 B, 2 A, 3 S, 4 SS).
 const LICENSE_S := 3
 const FIGHTS := {
 	"ST0F": {"flag": 0x583, "minimal": "83062", "damageless": "83063"},
@@ -60,16 +60,28 @@ const FIGHTS := {
 	"ST2F": {"defeat": "83108", "minimal": "83109", "damageless": "83110", "shoes": 4},
 	"ST4B": {"defeat": "83111", "minimal": "83112", "damageless": "83113"},
 	"ST5C": {"minimal": "83119", "damageless": "83120", "armor": 6},
+	"ST28:81": {"flag": 0x4E, "defeat": "83099", "minimal": "83100", "damageless": "83101"},
+	"ST28:72": {"flag": 0x53, "defeat": "83102", "minimal": "83103", "damageless": "83104"},
+	"ST37": {"group": [118, 3], "defeat": "83086", "minimal": "83087", "damageless": "83088"},
+	"ST43": {"flag": 0x5B5},
+	"ST58": {},
+	"ST44": {"group": [118, 3]},
+	"ST45": {},
 }
+# The four Mother Zone bosses in room order; one run spans the stage changes, so it is static (every stage builds a new gameplay scene).
+const GAUNTLET := ["ST43", "ST58", "ST44", "ST45"]
+const GAUNTLET_IDS := {"minimal": "83114", "damageless": "83115"}
+static var gauntlet: Dictionary = {}
 var host: Node3D
 var awarded: Dictionary = {}
 var elapsed := 0.0
 var fight: Dictionary = {}
 var gauge_bound := false
-var last_stage := ""
+var gauge_actor: Variant
 func configure(gameplay: Node3D) -> void:
 	host = gameplay
 	host.dialogue_box.message_started.connect(_message_started)
+	host.stage_transition_requested.connect(_stage_requested)
 func _process(delta: float) -> void:
 	track_fight()
 	elapsed += delta
@@ -78,28 +90,54 @@ func _process(delta: float) -> void:
 	if not host.playable or host.loading: return
 	evaluate()
 func track_fight() -> void:
-	var stage := _stage(); var player: Node = host.player; var bound: bool = host.game_hud.boss_bound
-	# The final boss's stage requests the credits (ST5C 0x800F7670 -> ST57).
-	if stage == "ST57" and last_stage == "ST5C": _award("83118")
-	last_stage = stage
-	if bound and not gauge_bound and FIGHTS.has(stage) and not _won(FIGHTS[stage]): fight = {"stage": stage, "health": player.health, "minimal": true, "damageless": true}
+	if not host.visible: return
+	var stage := _stage(); var player: Node = host.player; var bound: bool = host.game_hud.boss_bound; var boss: Variant = host.game_hud.boss_actor
+	if bound and is_instance_valid(boss) and (not gauge_bound or boss != gauge_actor):
+		var key := stage if FIGHTS.has(stage) else "%s:%d" % [stage, boss.class_id() if boss.has_method("class_id") else -1]
+		if FIGHTS.has(key) and fight.get("key", "") != key and not _won(FIGHTS[key], {}):
+			fight = {"key": key, "stage": stage, "health": player.health, "minimal": true, "damageless": true, "fallen": {}}
+			if stage == GAUNTLET[0]: gauntlet = {"next": 0, "health": player.health, "minimal": true, "damageless": true}
+		gauge_actor = boss
 	gauge_bound = bound
+	if not gauntlet.is_empty():
+		if player.health < 0: gauntlet = {}
+		else: _check_run(gauntlet, {})
 	if fight.is_empty(): return
 	if fight["stage"] != stage or player.health < 0: fight = {}; return
-	var rule: Dictionary = FIGHTS[stage]
-	if player.health < int(fight["health"]) or player.infinite_life: fight["damageless"] = false
-	if player.health > int(fight["health"]) or player.infinite_life or player.worn("armor") >= int(rule.get("armor", 1)) or (rule.has("shoes") and player.worn("shoes") == int(rule["shoes"])) or not player.special_action.is_empty(): fight["minimal"] = false
-	fight["health"] = player.health
-	if not _won(rule): return
+	var rule: Dictionary = FIGHTS[fight["key"]]
+	_check_run(fight, rule)
+	if not _won(rule, fight["fallen"]): return
 	if rule.has("defeat"): _award(str(rule["defeat"]))
-	if int(host.native_context.get("native_save_byte16", 0)) >= LICENSE_S and (not rule.has("after") or _flag(int(rule["after"]))):
-		for challenge: String in ["minimal", "damageless"]:
-			if fight[challenge]: _award(str(rule[challenge]))
+	if not rule.has("after") or _flag(int(rule["after"])): _award_run(fight, rule)
+	if not gauntlet.is_empty() and stage in GAUNTLET:
+		gauntlet["next"] = int(gauntlet["next"]) + 1 if stage == GAUNTLET[int(gauntlet["next"])] else GAUNTLET.size() + 1
+		if int(gauntlet["next"]) == GAUNTLET.size(): _award_run(gauntlet, GAUNTLET_IDS)
+		if int(gauntlet["next"]) >= GAUNTLET.size(): gauntlet = {}
 	fight = {}
-func _won(rule: Dictionary) -> bool:
+func _check_run(run: Dictionary, rule: Dictionary) -> void:
+	var player: Node = host.player
+	if player.health < int(run["health"]) or player.infinite_life: run["damageless"] = false
+	if player.health > int(run["health"]) or player.infinite_life or player.worn("armor") >= int(rule.get("armor", 1)) or (rule.has("shoes") and player.worn("shoes") == int(rule["shoes"])) or not player.special_action.is_empty(): run["minimal"] = false
+	run["health"] = player.health
+func _award_run(run: Dictionary, ids: Dictionary) -> void:
+	if int(host.native_context.get("native_save_byte16", 0)) < LICENSE_S: return
+	for challenge: String in ["minimal", "damageless"]:
+		if run[challenge] and ids.has(challenge): _award(str(ids[challenge]))
+func _won(rule: Dictionary, fallen: Dictionary) -> bool:
 	if rule.has("flag"): return _flag(int(rule["flag"]))
+	# A fallen boss keeps -1 hit points (SLES 0x80044020) until the game frees it; the members of a group are lock targets while they live.
+	if rule.has("group"):
+		for actor in get_tree().get_nodes_in_group("lock_targets"):
+			if actor.has_method("class_id") and actor.class_id() == int(rule["group"][0]) and host.is_ancestor_of(actor): fallen[actor.get_instance_id()] = false
+		for id: int in fallen:
+			var actor := instance_from_id(id)
+			if actor != null: fallen[id] = int(actor.health) < 0
+		return fallen.size() >= int(rule["group"][1]) and not fallen.values().has(false)
 	var boss: Variant = host.game_hud.boss_actor
 	return is_instance_valid(boss) and int(boss.health) < 0
+# The final boss's stage requests the credits (ST5C 0x800F7670 -> ST57).
+func _stage_requested(route: Dictionary) -> void:
+	if _stage() == "ST5C" and str(route.get("destination_stage", "")) == "ST57": _award("83118")
 func _stage() -> String: return str(host.manifest_path.get_base_dir().get_file())
 func _flag(flag: int) -> bool:
 	var flags: Dictionary = host.native_context.get("event_flags", {})
