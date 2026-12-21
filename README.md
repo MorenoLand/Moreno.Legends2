@@ -1,8 +1,8 @@
-# Cross-platform Mega Man Legends 2 port
+This is a port of Mega Man Legends 2 to Godot/Redot for Linux, Windows, macOS and WebAssembly, with mobile support as a possible additional target.
 
 > **Work in progress.** The game is not complete: expect missing areas, unfinished features and bugs.
 
-The goal is to port Mega Man Legends 2 to Godot/Redot for Linux, Windows, macOS and WebAssembly, with mobile support as a possible additional target. The client should extract its required assets from the user's disc files rather than distribute exported game data.
+The client should extract its required assets from the user's disc files rather than distribute exported game data.
 
 The current implementation loads thirteen ST0F areas and fifteen Flutter rooms from ST04–ST07. Flutter uses the original bareheaded player with normal hands and disables firing. Gameplay includes the original gauges, dungeon minimap, geometry collision and dungeon room transitions. The title menu uses the original logo, background, selection art and audio; the pause controls use the extracted menu frames and font. The full game and automatic client-side disc import are still in development.
 
@@ -66,9 +66,8 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 ### Open bugs
 
 - Manda Ruins: frog enemies reported passing through walls; not reproduced yet.
-- Pokte Caverns (ST4E): barrier in area 4 and the route from area 4 to 9 are unverified.
-- Flutter fire mission (ST1E): doors between rooms need verification.
-- Tutorial: walking through the first-room door is unconfirmed after the door fix.
+- Pokte Caverns (ST4E): the barrier in area 4 is unverified.
+- Tutorial (ST4A): closing the program after walking from area 6 back to area 0 crashes during engine shutdown in headless runs; the cause is unknown.
 - Native town NPC collision boxes are about 3 cm off.
 - Some achievements are not wired to their triggers.
 - Roll's behaviour at the Flutter landing has not been compared with the original.
