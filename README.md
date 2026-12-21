@@ -67,7 +67,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 
 - Manda Ruins: frog enemies reported passing through walls; not reproduced yet.
 - Pokte Caverns (ST4E): the barrier in area 4 is unverified.
-- Tutorial (ST4A): closing the program after walking from area 6 back to area 0 crashes during engine shutdown in headless runs; the cause is unknown.
+- Quitting while a room is still loading can crash the engine on exit (seen in headless runs).
 - Native town NPC collision boxes are about 3 cm off.
 - Some achievements are not wired to their triggers.
 - Roll's behaviour at the Flutter landing has not been compared with the original.

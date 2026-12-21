@@ -158,7 +158,7 @@ func _load_stream(path: String) -> AudioStream:
 		WorkerThreadPool.wait_for_task_completion(task); return null if source_leaving else result.get("stream") as AudioStream
 	var status := ResourceLoader.load_threaded_get_status(path)
 	if status in [ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, ResourceLoader.THREAD_LOAD_FAILED]:
-		var error := ResourceLoader.load_threaded_request(path, "AudioStream", true, ResourceLoader.CACHE_MODE_REUSE)
+		var error := AssetStore.request_threaded(path, "AudioStream")
 		if error != OK and error != ERR_BUSY: return null
 		status = ResourceLoader.load_threaded_get_status(path)
 	while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:

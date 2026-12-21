@@ -60,8 +60,9 @@ static func collect(root: Node3D) -> Array[Dictionary]:
 	return result
 static func warm(root: Node3D) -> void:
 	var tree := root.get_tree(); var jobs: Array[Dictionary] = []; var face_flags := bool(root.get_meta("native_map_face_flags", false))
-	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		if not is_instance_valid(node) or not node.is_inside_tree(): break
+	for item: Variant in root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(item) or not item.is_inside_tree(): break
+		var node := item as MeshInstance3D
 		if not _scannable(node): continue
 		var partial := _placement(node); var scan_key := "%s|%s|%s|%s" % [node.mesh.resource_path, var_to_str(node.global_transform), face_flags, partial] if node.mesh.resource_path.contains("::") else ""
 		if scan_key.is_empty() or scan_cache.has(scan_key): continue
@@ -71,16 +72,19 @@ static func warm(root: Node3D) -> void:
 		jobs.append(job)
 		await tree.process_frame
 	var cross_nodes: Array[MeshInstance3D] = []
-	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		if is_instance_valid(node) and node.is_inside_tree() and _scannable(node): cross_nodes.append(node)
+	for node: Node in root.find_children("*", "MeshInstance3D", true, false) if is_instance_valid(root) else []:
+		if node.is_inside_tree() and _scannable(node): cross_nodes.append(node)
 	var cross_signature := _cross_signature(cross_nodes); var cross_holder := {}; var cross_task := -1
 	if not cross_signature.is_empty() and not cross_cache.has(cross_signature):
-		var cross_jobs: Array = []; var cross_partners := _cross_partners(cross_nodes); var slice_start := Time.get_ticks_usec()
+		var cross_jobs: Array = []; var cross_partners := _cross_partners(cross_nodes); var slice_start := Time.get_ticks_usec(); var stale := false
 		for index: int in cross_partners:
-			if not is_instance_valid(cross_nodes[index]) or not cross_nodes[index].is_inside_tree(): cross_jobs.clear(); break
 			cross_jobs.append(_cross_job_data(cross_nodes, index, cross_partners))
-			if Time.get_ticks_usec() - slice_start > 1500: await tree.process_frame; slice_start = Time.get_ticks_usec()
-		if cross_jobs.is_empty(): cross_cache[cross_signature] = []
+			if Time.get_ticks_usec() - slice_start > 1500:
+				await tree.process_frame; slice_start = Time.get_ticks_usec()
+				stale = cross_nodes.any(func(other: Variant) -> bool: return not is_instance_valid(other) or not other.is_inside_tree())
+				if stale: break
+		if stale: pass
+		elif cross_jobs.is_empty(): cross_cache[cross_signature] = []
 		elif OS.has_feature("nothreads"): _cross_job(cross_jobs, cross_holder); cross_cache[cross_signature] = cross_holder["result"]
 		else: cross_task = WorkerThreadPool.add_task(_cross_job.bind(cross_jobs, cross_holder))
 	if cross_task >= 0:

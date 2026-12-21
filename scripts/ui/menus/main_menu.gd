@@ -302,7 +302,7 @@ func _threaded_scene(path: String) -> PackedScene:
 	if OS.has_feature("nothreads"): return load(path) as PackedScene
 	var status := ResourceLoader.load_threaded_get_status(path)
 	if status in [ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, ResourceLoader.THREAD_LOAD_FAILED]:
-		var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		var request_error := AssetStore.request_threaded(path, "PackedScene")
 		if request_error != OK and request_error != ERR_BUSY: return null
 		status = ResourceLoader.load_threaded_get_status(path)
 	while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:

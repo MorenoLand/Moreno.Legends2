@@ -426,12 +426,12 @@ static func _prefetchable(entry: Dictionary) -> bool: return str(entry.get("mode
 static func _prefetch(paths: Array[String]) -> void:
 	if OS.has_feature("nothreads"): return
 	for path in paths:
-		if not ResourceLoader.has_cached(path) and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		if not ResourceLoader.has_cached(path) and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: AssetStore.request_threaded(path, "PackedScene")
 static func _threaded_scene(path: String) -> PackedScene:
 	if OS.has_feature("nothreads"): return load(path) as PackedScene
 	var status := ResourceLoader.load_threaded_get_status(path)
 	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-		var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		var request_error := AssetStore.request_threaded(path, "PackedScene")
 		if request_error != OK and request_error != ERR_BUSY: return null
 		status = ResourceLoader.load_threaded_get_status(path)
 	var tree := Engine.get_main_loop() as SceneTree

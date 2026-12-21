@@ -1,4 +1,5 @@
 extends Node
+const RuntimeLoader := preload("res://scripts/data/runtime_loader.gd")
 const BASE_TEXTURES = ["res://assets/fades/circle.png", "res://assets/fades/bands.png"]
 signal progress(group: String, received: int, total: int)
 signal state_changed(group: String, state: String)
@@ -20,11 +21,21 @@ var blocking_time := 0.0
 var blocking_title := DEFAULT_TITLE
 var screen: Control
 var layer: CanvasLayer
+var pending_loads: Dictionary = {}
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	ResourceLoader.add_resource_format_loader(preload("res://scripts/data/runtime_loader.gd").new(), true)
+	ResourceLoader.add_resource_format_loader(RuntimeLoader.new(), true)
 	request = HTTPRequest.new(); request.timeout = 0.0; request.download_chunk_size = 4194304; add_child(request)
 	if OS.has_feature("web"): base_url = str(JavaScriptBridge.eval("new URL('.', window.location.href).href"))
+func request_threaded(path: String, type: String) -> Error:
+	var error := ResourceLoader.load_threaded_request(path, type, true, ResourceLoader.CACHE_MODE_REUSE)
+	if error == OK: pending_loads[path] = true
+	return error
+# An autoload leaves the tree last, so this runs once at shutdown: collect loads still in flight while the format loader is registered, then drop the loaded scenes.
+func _exit_tree() -> void:
+	for path: String in pending_loads:
+		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: ResourceLoader.load_threaded_get(path)
+	RuntimeLoader.release()
 func _process(delta: float) -> void:
 	if busy and request != null and state == "Downloading": progress.emit(current_group, group_done + request.get_downloaded_bytes(), group_total)
 	if blocking > 0: blocking_time += delta

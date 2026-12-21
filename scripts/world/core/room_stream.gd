@@ -371,10 +371,11 @@ func _load_room_props(room: Node3D, stage: String, area: int, excluded_roles: Ar
 	var current_flags: Variant = native_context.get("event_flags", {}); var flags_after: Dictionary = current_flags if current_flags is Dictionary else {}
 	if flags_before != flags_after and _room_key(stage, area) == active_room_key: native_context_changed.emit(stage, area)
 	if is_instance_valid(room): _apply_room_lighting(room, stage, area)
+static func _json_job(path: String, holder: Dictionary) -> void: holder["value"] = JSON.parse_string(FileAccess.get_file_as_string(path))
 func read_json_threaded(path: String) -> Variant:
 	if not FileAccess.file_exists(path): return null
 	if OS.has_feature("nothreads"): return JSON.parse_string(FileAccess.get_file_as_string(path))
-	var holder := {}; var task := WorkerThreadPool.add_task(func() -> void: holder["value"] = JSON.parse_string(FileAccess.get_file_as_string(path)))
+	var holder := {}; var task := WorkerThreadPool.add_task(_json_job.bind(path, holder))
 	while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
 	return holder.get("value")
@@ -391,7 +392,7 @@ func _threaded_scene_load(path: String) -> PackedScene:
 	if OS.has_feature("nothreads"): return load(path) as PackedScene
 	var status := ResourceLoader.load_threaded_get_status(path)
 	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-		var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		var request_error := AssetStore.request_threaded(path, "PackedScene")
 		if request_error != OK and request_error != ERR_BUSY: return null
 		status = ResourceLoader.load_threaded_get_status(path)
 	while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
