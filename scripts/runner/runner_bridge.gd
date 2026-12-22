@@ -13,10 +13,16 @@ var xa_active := false
 var grab_handler := Callable()
 var blocked_scenes := {}
 var segments: Array = []
+## Hit word addresses of the bodies registered since the host last looked whose category a player shot (category 1) hits: 2, 4 and 5 in the matrix at 0x8006B47C.
+var bodies := {}
 ## True while the host drives the Blade Arm sequence handler (GAME 0x800CEC94); otherwise that handler is a no-op.
 var drive_blade := false
 var camera_override: Array = []
 var camera_last: Array = []
+
+
+func body(owner: int, flags: int) -> void:
+	if (flags >> 21 & 7) in [2, 4, 5]: bodies[owner & 0xFFFFFFFF] = true
 
 
 func message_open(window: int, bank: int, index: int) -> void:

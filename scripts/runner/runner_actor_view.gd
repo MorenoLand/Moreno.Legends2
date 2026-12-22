@@ -4,6 +4,8 @@ extends CharacterBody3D
 const Machine := preload("res://scripts/runner/mips_machine.gd")
 const NativeMaterial := preload("res://scripts/world/rendering/native_material.gd")
 const HIT_WORD := 0x14C
+## The hit word of an object of the effect pool, which only takes hits while it registers itself as a body.
+const EFFECT_HIT_WORD := 0xBC
 const BOUNDS := 0x58
 ## Actors of the larger bosses keep their hit word in a separate record (pointer at +0x154, hit volumes at record +0x30) instead of +0x14C.
 const RECORD_POINTER := 0x154
@@ -51,6 +53,7 @@ var control := -1
 var model_index := -1
 var removed := false
 var passive := false
+var bodies := {}
 var materials: Array[ShaderMaterial] = []
 var light := Vector3(128, 128, 128)
 var queued_damage := 0
@@ -227,7 +230,7 @@ func sync() -> void:
 	max_health = machine.s16(address + HEALTH + 2)
 	health = machine.s16(address + HEALTH)
 	var bounds := machine.u32(address + BOUNDS)
-	hittable = not passive and (bounds != 0 or _part_hit() != 0) and max_health > 1 and health >= 0
+	hittable = (bounds != 0 and bodies.has(address + EFFECT_HIT_WORD) if passive else bounds != 0 or _part_hit() != 0) and max_health > 1 and health >= 0
 	collision_layer = 8 if hittable else 0
 	if hittable and not is_in_group("lock_targets"):
 		add_to_group("lock_targets")
@@ -317,7 +320,15 @@ func receive_hit(damage: int, hit_flags: int, _direction: Vector3 = Vector3.ZERO
 func flush_hits() -> void:
 	if queued_damage == 0 and queued_flags == 0:
 		return
-	var target := address + HIT_WORD
+	var target := address + (EFFECT_HIT_WORD if passive else HIT_WORD)
+	if not passive: target = _hit_target(target)
+	var word := machine.u32(target)
+	machine.put32(target, ((word | queued_flags) & 0xFFFFF000) | mini((word & 0xFFF) + queued_damage, 0xFFF))
+	queued_damage = 0
+	queued_flags = 0
+
+
+func _hit_target(target: int) -> int:
 	# Actors that allocate a separate record (ST3C boss class 0x73, init 0x800EF7D0) keep a pointer to an entry of the joint pool (SLES 0x8003EDEC, +0x20) in the +0x14C slot; their code reads the hit word at the record's start.
 	var inline_record := machine.u32(address + HIT_WORD)
 	if inline_record >= JOINT_POOL + 0x20 and inline_record < JOINT_POOL + 32 * JOINT_STRIDE and (inline_record - JOINT_POOL - 0x20) % JOINT_STRIDE == 0:
@@ -327,7 +338,4 @@ func flush_hits() -> void:
 	var record := machine.u32(address + RECORD_POINTER)
 	if record >= 0x80000000 and record < 0x80200000 and machine.u32(address + BOUNDS) == record + RECORD_BOUNDS:
 		target = record
-	var word := machine.u32(target)
-	machine.put32(target, ((word | queued_flags) & 0xFFFFF000) | mini((word & 0xFFF) + queued_damage, 0xFFF))
-	queued_damage = 0
-	queued_flags = 0
+	return target

@@ -59,6 +59,7 @@ const FIGHTS := {
 	"ST4C": {"flag": 0x681, "minimal": "83116", "damageless": "83117"},
 	"ST12": {"flag": 0x5B3, "after": 0x5B1, "minimal": "83071", "damageless": "83072"},
 	"ST13": {"flag": 0x5B1, "after": 0x5B3, "minimal": "83071", "damageless": "83072"},
+	"ST17": {"defeat": "83076", "minimal": "83081", "damageless": "83082"},
 	"ST3C": {"flag": 0x6F, "minimal": "83093", "damageless": "83094"},
 	"ST33": {"defeat": "83096", "minimal": "83097", "damageless": "83098"},
 	"ST2F": {"defeat": "83108", "minimal": "83109", "damageless": "83110", "shoes": 4},
@@ -74,6 +75,14 @@ const FIGHTS := {
 	"ST44": {"group": [118, 3]},
 	"ST45": {},
 }
+# Defended objects by stage and class: the flag that ends the battle and the award for full health.
+const DEFENDED := {
+	"ST16:45": [0x27, "83077"],
+	"ST15:45": [0x28, "83078"],
+	"ST17:45": [0x29, "83079"],
+	"ST18:45": [0x2A, "83080"],
+	"ST18:94": [0x2E, "83085"],
+}
 # The four Mother Zone bosses in room order; one run spans the stage changes, so it is static (every stage builds a new gameplay scene).
 const GAUNTLET := ["ST43", "ST58", "ST44", "ST45"]
 const GAUNTLET_IDS := {"minimal": "83114", "damageless": "83115"}
@@ -83,6 +92,7 @@ var awarded: Dictionary = {}
 var elapsed := 0.0
 var fight: Dictionary = {}
 var gauge_bound := false
+var guard: Dictionary = {}
 var gauge_actor: Variant
 func configure(gameplay: Node3D) -> void:
 	host = gameplay
@@ -97,6 +107,7 @@ func _process(delta: float) -> void:
 	evaluate()
 func track_fight() -> void:
 	if not host.visible: return
+	_track_guard()
 	var stage := _stage(); var player: Node = host.player; var bound: bool = host.game_hud.boss_bound; var boss: Variant = host.game_hud.boss_actor
 	if bound and is_instance_valid(boss) and (not gauge_bound or boss != gauge_actor):
 		var key := stage if FIGHTS.has(stage) else "%s:%d" % [stage, boss.class_id() if boss.has_method("class_id") else -1]
@@ -123,6 +134,17 @@ func track_fight() -> void:
 		if int(gauntlet["next"]) == GAUNTLET.size(): _award_run(gauntlet, GAUNTLET_IDS)
 		if int(gauntlet["next"]) >= GAUNTLET.size(): gauntlet = {}
 	fight = {}
+func _track_guard() -> void:
+	var runner: Node = host.get_node_or_null("RunnerHost"); var state: Array = runner.defended if runner != null else []; var stage := _stage()
+	if not state.is_empty():
+		var key := "%s:%d" % [stage, int(state[0])]
+		if DEFENDED.has(key) and guard.get("key", "") != key and not _flag(int(DEFENDED[key][0])): guard = {"key": key, "stage": stage, "full": true}
+		if guard.get("key", "") == key and int(state[1]) < int(state[2]): guard["full"] = false
+	if guard.is_empty(): return
+	if guard["stage"] != stage: guard = {}; return
+	if not _flag(int(DEFENDED[guard["key"]][0])): return
+	if guard["full"] and int(host.native_context.get("native_save_byte16", 0)) >= LICENSE_S: _award(str(DEFENDED[guard["key"]][1]))
+	guard = {}
 func _check_run(run: Dictionary, rule: Dictionary) -> void:
 	var player: Node = host.player
 	if player.health < int(run["health"]) or player.infinite_life: run["damageless"] = false

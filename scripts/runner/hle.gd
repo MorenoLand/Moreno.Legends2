@@ -181,6 +181,7 @@ func h_800427A0() -> void:
 	var start := R[4]
 	var finish := R[6]
 	var stack := R[29]
+	bridge.body(machine.u32(stack + 0x10), machine.u32(stack + 0x14))
 	bridge.segments.append({"owner": machine.u32(stack + 0x10), "start": Vector3i(machine.s16(start), machine.s16(start + 2), machine.s16(start + 4)), "end": Vector3i(machine.s16(finish), machine.s16(finish + 2), machine.s16(finish + 4)), "kind": R[5] & 0xFFFF, "flags": machine.u32(stack + 0x14), "word": machine.u32(stack + 0x18)})
 	machine.run_original(0x800427A0)
 
@@ -190,6 +191,7 @@ func h_80042704() -> void:
 	var start := R[4]
 	var finish := R[5]
 	var begin := Vector3i(machine.s16(start), machine.s16(start + 2), machine.s16(start + 4))
+	bridge.body(finish, R[6])
 	bridge.segments.append({"owner": finish, "start": begin, "end": Vector3i(machine.s16(finish + 4), begin.y, machine.s16(finish + 6)) if machine.s32(finish + 4) != 0 else begin, "kind": 0, "flags": 0, "word": R[7]})
 	machine.run_original(0x80042704)
 

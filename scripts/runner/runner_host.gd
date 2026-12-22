@@ -33,6 +33,8 @@ const START_TICKS := 3
 const FIELD_IDLE := 0x200
 const FIELD_RUNNING := 0x203
 const REQUEST := 0x80078D08
+const GAUGES := 0x800E0C2C
+const GAUGE_DEFENDED := 4
 const DOOR_LATCH := 0x700  # set by a door contact (GAME 0x800B8508) and cleared by the stage's door scene (ST0F 0x800FC03C), which the port leaves by changing the stage
 ## How far below the hands a carried block starts (metres; negative: its base rests above the hands, over the head).
 const CARRY_DROP := -0.12
@@ -121,6 +123,7 @@ var job: Thread
 var ticking := false
 var closing: Array = []
 var hold_released := false
+var defended: Array = []
 var requested_area := -1
 var grab_view: Node3D
 var built: Array = []
@@ -537,8 +540,10 @@ func _tick(batch := 1) -> void:
 	_forward_hits()
 	_bridge_segments()
 	_sync_actors()
+	session.hle.bridge.bodies.clear()
 	_sync_placements()
 	barriers.sync(machine, level, area, gameplay.native_context)
+	_sync_defended(machine)
 	_drain_bridge()
 	_shake()
 	if camera != null:
@@ -1027,7 +1032,12 @@ func _sync_actors() -> void:
 		view.body_kind = int(body[0])
 		view.body_param = int(body[1])
 		view.sync()
+	var gauged := gauge_actors(machine)
 	for actor in views.keys():
+		if actor in gauged and is_instance_valid(views[actor]):
+			# The original skips drawing a living object for some frames (ST17 carrier, two frames after its gauge); its gauge stays bound.
+			views[actor].visible = live.has(actor)
+			if machine.u8(actor) & 1 == 1: continue
 		if not live.has(actor):
 			if is_instance_valid(views[actor]):
 				views[actor].queue_free()
@@ -1085,9 +1095,23 @@ func _create_view(actor: int, key: int, passive: bool) -> Node3D:
 		return null
 	view.model_index = key
 	view.passive = passive
+	view.bodies = session.hle.bridge.bodies
 	if lift_classes.has(float(machine.u8(actor + 4))):
 		view.make_lift(self)
 	return view
+
+func gauge_actors(machine: Machine) -> Array:
+	return range(3).filter(func(slot: int) -> bool: return machine.u8(GAUGES + slot * 0x1C) != 0).map(func(slot: int) -> int: return machine.u32(GAUGES + slot * 0x1C + 0x18))
+
+## The gauge of the object the player has to protect (GAME 0x800BBF98 registers it as kind 4 in one of the three gauge slots): the actor's class, health and full health.
+func _sync_defended(machine: Machine) -> void:
+	defended = []
+	for slot in 3:
+		var gauge := GAUGES + slot * 0x1C
+		if machine.u8(gauge) == 0 or machine.u8(gauge + 1) != GAUGE_DEFENDED: continue
+		var actor := machine.u32(gauge + 0x18)
+		defended = [machine.u8(actor + 4), machine.s16(actor + 0x70), machine.s16(actor + 0x72)]
+		return
 
 func _drain_bridge() -> void:
 	var bridge = session.hle.bridge
