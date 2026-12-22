@@ -65,10 +65,9 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 
 ### Open bugs
 
-- Manda Ruins: frog enemies reported passing through walls; not reproduced yet.
+- Manda Ruins: frogs left over from the previous room no longer show up inside walls; a frog crossing a wall within one room was not reproduced.
 - Pokte Caverns (ST4E): the barrier in area 4 is unverified.
 - Quitting while a room is still loading can crash the engine on exit (seen in headless runs).
-- Native town NPC collision boxes are about 3 cm off.
 - Some achievements are not wired to their triggers.
 - Roll's behaviour at the Flutter landing has not been compared with the original.
 - Web build: single-thread only for now (no worker thread), so heavy scenes run slower than on desktop.

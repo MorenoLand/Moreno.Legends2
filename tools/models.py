@@ -569,6 +569,12 @@ def pbd_position(value, scale):
 def pbd_rotation(value):
 	return decode_rotation(value)
 
+def actor_body_boxes(payload, mesh):
+	"""The model's collision list (mesh header +0x1C, copied to actor+0xB8 by SLES 0x8003E148) that pushes the player: the player-blocking box records as raw [x0, x1, y0, y1, z0, z1]."""
+	at = read_u32(payload, mesh + 0x1C); count = read_u32(payload, at) if 0 < at <= len(payload) - 4 else 0
+	records = [struct.unpack_from("<6h2H", payload, at + 4 + index * 16) for index in range(count)] if count <= 16 and at + 4 + count * 16 <= len(payload) else []
+	return [[*record[:2], *record[4:6], *record[2:4]] for record in records if record[6] <= 3 and record[7] & 1]
+
 def export_actor_model(payload, model_index, texture_path, output_path, source_name="ST0F00.BIN", preserve_default_hidden=False):
 	model_name = f"{Path(source_name).stem}_model_{model_index:02d}"
 	count = read_u32(payload, 0)
@@ -649,7 +655,7 @@ def export_actor_model(payload, model_index, texture_path, output_path, source_n
 	control_map = {str(animation["slot"]): animation["name"] for animation in animation_meta}; document = {"asset": {"version": "2.0", "generator": "Native PBD source exporter"}, "scene": 0, "scenes": [{"nodes": root_nodes}], "nodes": nodes, "meshes": [{"name": model_name, "primitives": primitives}], "skins": [{"name": "source_skeleton", "joints": list(range(bone_count)), "skeleton": 0, "inverseBindMatrices": ibm}], "materials": materials, "textures": [{"sampler": 0, "source": index} for index in range(len(images))], "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}], "images": images, "animations": animations, "extras": {"source_archive": source_name, "source_model_index": model_index, "source_flags": flags, "source_mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "source_materials": source_materials, "semantic_role": "unverified source actor candidate", "control_selector": "actor+0xA0 indexes actor+0xAC control table (SLES 0x8003F4E8); slot N is control_NN", "control_map": control_map, "vertex_color_source": "Packed actor vertices contain no per-vertex color stream", "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}}
 	color_source = {"native_vertex_colors": bool(color_offsets), "vertex_color_offsets": color_offsets, "vertex_color_source": "PBD mesh+20/+24/+28 RGB4 streams; SLES3E190..3E1C0/24770..247D8/250A4..250EC; RGB normalized255, native shader color_scale255; flat-flag faces retain neutral128 modulation" if color_offsets else "PBD mesh header does not enable a native RGB4 stream", "native_seam_bindings": seam_bindings, "native_seam_source": "SLES248A0 enables hierarchy40;24EE4..24F44 RGB4 byte3:80|key caches projected vertex,C0|key copies it; export recipient position/joint uses original donor, opacity remains1"}; document["extras"].update(color_source)
 	output_path.parent.mkdir(parents=True, exist_ok=True); builder.save(output_path, document)
-	return {"file": str(output_path.resolve().relative_to(ROOT)).replace("\\", "/"), "model_index": model_index, "flags": flags, "mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "source_materials": source_materials, "bone_count": bone_count, "lod_counts": [n_high, n_medium, n_low], "face_count": face_count, "control_map": control_map, "animations": animation_meta, **color_source}
+	return {"file": str(output_path.resolve().relative_to(ROOT)).replace("\\", "/"), "model_index": model_index, "flags": flags, "mesh_offset": mesh, "native_body_boxes": actor_body_boxes(payload, mesh), "texture_tpage": tpage, "texture_clut": clut, "source_materials": source_materials, "bone_count": bone_count, "lod_counts": [n_high, n_medium, n_low], "face_count": face_count, "control_map": control_map, "animations": animation_meta, **color_source}
 
 def transition_metadata(texture):
 	base = 0x800E7000; pointer_offset = 0x1A524; pointers = struct.unpack_from("<4I", texture, pointer_offset); configs = []
@@ -848,7 +854,7 @@ def export_static_actor(payload, model_index, texture_path, output_path, source_
 	model_name = f"{Path(source_name).stem}_model_{model_index:02d}"
 	document = {"asset": {"version": "2.0", "generator": "Native static actor exporter"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": model_name, "mesh": 0}], "meshes": [{"name": model_name, "primitives": primitives}], "materials": materials, "textures": [{"sampler": 0, "source": 0}], "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}], "images": [{"bufferView": image_view, "mimeType": "image/png"}], "extras": {"source_archive": source_name, "source_model_index": model_index, "source_flags": flags, "source_mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "bone_count": 0, "control_count": 0, "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}}
 	output_path.parent.mkdir(parents=True, exist_ok=True); builder.save(output_path, document)
-	return {"file": output_path.resolve().relative_to(ROOT).as_posix(), "source_model_index": model_index, "source_flags": flags, "mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "bone_count": 0, "control_count": 0, "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}
+	return {"file": output_path.resolve().relative_to(ROOT).as_posix(), "source_model_index": model_index, "source_flags": flags, "mesh_offset": mesh, "native_body_boxes": actor_body_boxes(payload, mesh), "texture_tpage": tpage, "texture_clut": clut, "bone_count": 0, "control_count": 0, "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}
 
 def parse_actor_instances(texture, model_count):
 	base = 0x800E7000; pointers = struct.unpack_from("<13I", texture, AREA_OBJECT_POINTER_OFFSET); boundaries = [0x30 + pointer - base for pointer in pointers] + [AREA_OBJECT_POINTER_OFFSET]; resource_map = list(texture[ACTOR_RESOURCE_MAP_OFFSET:ACTOR_RESOURCE_MAP_OFFSET + 24]); records = []

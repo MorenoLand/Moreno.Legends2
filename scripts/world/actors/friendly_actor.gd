@@ -16,15 +16,8 @@ func configure(entry: Dictionary, metadata: Dictionary, directory: String) -> bo
 	var coordinates: Array = entry["transform"]["position"]
 	position = Vector3(float(coordinates[0]), float(coordinates[1]), float(coordinates[2]))
 	rotation.y = float(entry["transform"]["yaw_turns"]) * TAU
-	var bounds: Array = entry["native_hitbox"]["bounds_raw"]
-	var minimum := Vector3(-float(bounds[1]), -float(bounds[3]), float(bounds[4])) / 256.0
-	var maximum := Vector3(-float(bounds[0]), -float(bounds[2]), float(bounds[5])) / 256.0
-	var collision := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = maximum - minimum
-	collision.shape = box
-	collision.position = (maximum + minimum) * 0.5
-	add_child(collision)
+	var records: Array = metadata.get("native_body_boxes", [])
+	preload("res://scripts/world/actors/native_actor_motion.gd").body_shapes(self, records if not records.is_empty() else [entry["native_hitbox"]["bounds_raw"]])
 	collision_layer = 1
 	collision_mask = 0
 	clips = metadata["control_map"]

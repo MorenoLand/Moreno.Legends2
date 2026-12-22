@@ -378,7 +378,7 @@ static func _load_actor(parent: Node3D, path: String, entry: Dictionary, model: 
 	if entry.has("native_kickable"):
 		var receiver := preload("res://scripts/world/actors/native_kickable_prop.gd").new(); receiver.name = "NativeKickableBody"; node.add_child(receiver)
 		if not receiver.configure(node, entry, native_context): node.queue_free(); return null
-	else: preload("res://scripts/world/actors/native_actor_motion.gd").attach_collision(node, hitbox.get("bounds_raw", []))
+	else: preload("res://scripts/world/actors/native_actor_motion.gd").attach_collision(node, hitbox.get("bounds_raw", []), model.get("native_body_boxes", []) if int(entry.get("actor_class", -1)) == 0 else [])
 	var animation := node.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if animation != null:
 		var startup: Dictionary = entry.get("native_animation_startup", model.get("native_animation_startup", {})); var control := int(startup.get("control", entry.get("control", 0))); var frame := int(startup.get("start_record", entry.get("frame", 0)))

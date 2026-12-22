@@ -32,13 +32,20 @@ static func snap_to_floor(actor: Node3D, offset_raw: int) -> void:
 	if not is_instance_valid(actor) or not actor.is_inside_tree(): return
 	var ground := ray(actor, actor.global_position + Vector3.UP * 24.0, actor.global_position - Vector3.UP * 24.0)
 	if not ground.is_empty() and (ground["normal"] as Vector3).y >= 0.65: actor.global_position.y = (ground["position"] as Vector3).y - float(offset_raw) / 256.0
-static func attach_collision(actor: Node3D, bounds: Array) -> void:
+static func body_shapes(body: CollisionObject3D, records: Array) -> Array[Vector3]:
+	var sizes: Array[Vector3] = []
+	for bounds: Array in records:
+		var minimum := Vector3(-float(bounds[1]), -float(bounds[3]), float(bounds[4])) / 256.0; var maximum := Vector3(-float(bounds[0]), -float(bounds[2]), float(bounds[5])) / 256.0
+		if maximum.x <= minimum.x or maximum.y <= minimum.y or maximum.z <= minimum.z: continue
+		var shape := CollisionShape3D.new(); var box := BoxShape3D.new(); box.size = maximum - minimum; shape.shape = box; shape.position = (minimum + maximum) * 0.5; body.add_child(shape); sizes.append(box.size)
+	return sizes
+static func attach_collision(actor: Node3D, bounds: Array, records: Array = []) -> void:
 	if bounds.size() != 6: return
-	var minimum := Vector3(-float(bounds[1]), -float(bounds[3]), float(bounds[4])) / 256.0; var maximum := Vector3(-float(bounds[0]), -float(bounds[2]), float(bounds[5])) / 256.0
-	if maximum.x <= minimum.x or maximum.y <= minimum.y or maximum.z <= minimum.z: return
 	var body := AnimatableBody3D.new(); body.name = "NativeActorCollision"; body.collision_layer = 1; body.collision_mask = 0; body.sync_to_physics = false
-	if maximum.y - minimum.y > maxf(maximum.x - minimum.x, maximum.z - minimum.z): body.set_meta("native_unstandable", true)
-	var shape := CollisionShape3D.new(); var box := BoxShape3D.new(); box.size = maximum - minimum; shape.shape = box; shape.position = (minimum + maximum) * 0.5; body.add_child(shape); actor.add_child(body)
+	var sizes := body_shapes(body, records if not records.is_empty() else [bounds])
+	if sizes.is_empty(): body.free(); return
+	if sizes[0].y > maxf(sizes[0].x, sizes[0].z): body.set_meta("native_unstandable", true)
+	actor.add_child(body)
 static func excluded(actor: Node3D) -> Array[RID]:
 	var result: Array[RID] = []
 	if actor is CollisionObject3D: result.append(actor.get_rid())
