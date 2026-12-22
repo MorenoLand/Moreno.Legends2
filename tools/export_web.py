@@ -69,6 +69,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", type=Path, required=True, metavar="EDITOR_EXECUTABLE", help="Path to the Godot or Redot editor executable (.exe on Windows); not an exported .pck, .html, or .wasm file")
     parser.add_argument("--chunk-mib", type=int, default=4)
+    parser.add_argument("--threads", action="store_true", help="Export with thread support; the server must send Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp")
     parser.add_argument("--output", type=Path, default=None, help="Folder to export into (index.html + packs/); defaults to bin/web")
     args = parser.parse_args()
     if args.engine.suffix.lower() in {".pck", ".html", ".wasm", ".zip"}:
@@ -151,7 +152,7 @@ def main():
     for chunk_path in packs.glob("*.part"):
         if "packs/" + chunk_path.name not in current_paths and re.fullmatch(r"[a-f0-9]{64}\.part", chunk_path.name):
             chunk_path.unlink()
-    run(args.engine, "--export-release", "Web", str(output / "index.html"))
+    run(args.engine, "--export-release", "Web Threads" if args.threads else "Web", str(output / "index.html"))
     shutil.copyfile(ROOT / "assets" / "menu" / "native_gear_background.png", output / "loading_background.png")
     for name in ("native_font.fnt", "font_atlas.png"):
         shutil.copyfile(ROOT / "assets" / "menu" / name, output / name)

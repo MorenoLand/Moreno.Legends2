@@ -70,7 +70,8 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 - Quitting while a room is still loading can crash the engine on exit (seen in headless runs).
 - Some achievements are not wired to their triggers.
 - Roll's behaviour at the Flutter landing has not been compared with the original.
-- Web build: single-thread only for now (no worker thread), so heavy scenes run slower than on desktop.
+- Web build: the default export is single-threaded, so heavy scenes run slower than on desktop. `export_web.py --threads` builds with worker threads and needs a cross-origin isolated server.
+- Web build: on Windows browsers that draw through Direct3D 11 the graphics context is lost during the opening.
 
 ## Running and building
 
@@ -86,4 +87,4 @@ The player contains the original mesh, palettes, skeleton and recovered control 
 
 Settings, achievement unlocks, saves and the asset cache are stored in the user data folder `MorenoLand/Legends`. Achievement set and badges by Searo (RetroAchievements), used with permission.
 
-Runtime code uses GDScript and the Compatibility renderer. The Web export preset includes asset manifests and disables threads; browser mouse capture begins on a canvas click. Native gameplay has been exercised; a browser export has not been verified.
+Runtime code uses GDScript and the Compatibility renderer. The Web export presets include asset manifests and come single-threaded (`Web`) or multi-threaded (`Web Threads`); browser mouse capture begins on a canvas click.
