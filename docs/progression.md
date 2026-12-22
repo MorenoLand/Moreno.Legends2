@@ -362,3 +362,14 @@ Door contacts come from collision boxes of kind >= 0x100 whose centre equals the
 `world.STORY_VARIANTS` and `AREA_*_VARIANTS[("ST3C", 2)]` export the variants; `world.scripted_lift_pads` adds the handler-registered pads of `scripted_actors.json` to `mine_lifts.json`. The ST3C floor follows the placement state the runner writes (`runner_host._sync_placements`). A change of stage drops the previous stage's runner host before the new one attaches (`runner_host.attach`), and `mine_quest` opens the ST0D entrance although the stage is runner-run.
 
 Also variant only, not exported: ST17:0 area initialiser `0x800E7770` selects variant 2 of tile (60,62) (type 6 contact) at byte14 >= 7; ST17:0 -> ST04:1 works through the 0.5 m panel fallback.
+
+## Roll at the Yosyonke landing
+
+- She exists only in ST08:0 at story byte 0, spawned by the class 10 controller (record `0x800F26C0`, constructor `0x800EE95C`) that belongs to the revisit group of `0x800E769C`; the first landing (5E4 clear) and story bytes 1-3 (4 records) have no Roll.
+- 5E1 and 5C1 clear: record `0x800F5284` (walking, talk message 0x0A). 5C1 set, 5E1 clear: record `0x800F5298` at raw (2096, 1536), facing 0x400, talk message 0x28. 5E1 set: record `0x800F5284`.
+- The walking record is placed by the player's arrival position (`0x800EEABC`): (0, 2560) from ST09 -> (0, 2432); (2080, 1536) from the lab -> (2224, 1536); (-1408, 16) from the Flutter -> (-1280, 16); (1536, -2736) from ST0D -> (1536, -2560); otherwise (144, -112).
+- Messages opened on arrival (`0x800EE9C4`-`0x800EEA8C`, call `0x800BE2E0`): 5E1 set, from ST09: 0x11; 5E1 set, from ST0D while 5D0 is set: 0x10, which clears 5D0; 5E1 and 5C1 clear, from ST0D: 0x0F.
+- Walking (`0x800E93EC`, substates at `0x800F2C64`): idle until the player is over 0x200 away, walk (128), run (384) over 0x400, stop under 0x100; reaching the waypoint while walking enters the detour substate, while running it drops to walking. Talking is substate 4.
+- Head (`0x800E9430`-`0x800E9660`, pad `0x800EC080`-`0x800EC2A0`): bone 1 turns to the player at any distance, yaw step 0x40 within +-0x300, pitch within +-0x200 (step 0x40, pad 0x20; dead band 0x20, pad 0x10). It returns to centre while talking or detouring. In the pad talk (`0x800EC5E0`), while flag 0x681 is set and 0x682 clear, she looks aside (yaw -0x180, pitch raised 0xC0).
+- Port: a streamed room is initialised again once the player stands in it, so records placed by the arrival position (ST08 and ST0D followers) also appear when a session starts in that room.
+- Not ported: the push/bump substate 6 (`0x800EA0D4`) and the falling substate of the pad record (`0x800EC710`). Not compared on screen with the original.

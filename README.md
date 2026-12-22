@@ -69,7 +69,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 - Pokte Caverns (ST4E): the barrier in area 4 is unverified.
 - Quitting while a room is still loading can crash the engine on exit (seen in headless runs).
 - Some achievements are not wired to their triggers.
-- Roll's behaviour at the Flutter landing has not been compared with the original.
+- Roll at the Flutter landing: her messages, walking and head turn follow the original code but have not been compared on screen.
 - Web build: the default export is single-threaded, so heavy scenes run slower than on desktop. `export_web.py --threads` builds with worker threads and needs a cross-origin isolated server.
 - Web build: on Windows browsers that draw through Direct3D 11 the graphics context is lost during the opening.
 

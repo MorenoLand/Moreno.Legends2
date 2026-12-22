@@ -1006,6 +1006,11 @@ def export_st08_scripted_actors(dat_dir, output_dir):
 				profile_pointer, profile_constructor = hitbox_sources[instance["source_record_ram"]]; instance["native_hitbox"] = {"bounds_raw": list(struct.unpack_from("<6h", overlay, 0x30 + profile_pointer - 0x800E7000)), "source_pointer_ram": hex(profile_pointer), "source_field": "actor+0x58", "source_constructor": hex(profile_constructor), "source_consumer": "GAME.BIN0x800B13B4->0x800B13FC and 0x800B3564->0x800B36E8", "anchor": "actor+0x10", "bounds_layout": "signed16 x/y/z min/max pairs in 1/256 stage units"}
 			if raw[4] == 0x30: instance["native_broadphase"] = {"field": "actor+0x58", "source_ram": hex(hitbox_pointer), "bounds_raw": hitbox_bounds, "source_setter": "ST08T.BIN 0x800ED2A8..0x800ED2B8", "source_consumer": "GAME.BIN 0x800B13E0..0x800B13E8 -> 0x800B13FC", "purpose": "actor/map collision broadphase"}
 			if instance["source_record_ram"] == "0x800f5284": instance["native_pose_resolver"] = {"source": "ST08T0x800EEABC reads native player12/1A before writing NPC12/1A/2A", "player_pose_key": "native_player_pose_raw", "cases": [{"player_xz": [0, 2560], "actor_xz": [0, 2432], "yaw_raw": 2048, "result": 1}, {"player_xz": [2080, 1536], "actor_xz": [2224, 1536], "yaw_raw": 1024, "result": 2}, {"player_xz": [-1408, 16], "actor_xz": [-1280, 16], "yaw_raw": 1024, "result": 3}, {"player_xz": [1536, -2736], "actor_xz": [1536, -2560], "yaw_raw": 0, "result": 4}], "default": {"actor_xz": [144, -112], "yaw_raw": 1744, "result": 5}}
+			if instance["source_record_ram"] == "0x800f5284":
+				# ST08T0x800EE9C4..0x800EEA8C: resolver result -> message opened on arrival; 5E1 set: 1 -> 0x11, 4 -> 0x10 once while flag 5D0 is set; 5E1 and 5C1 clear: 4 -> 0x0F.
+				arrivals = {"controller10_flag5e1_set": {1: (0x11, -1), 4: (0x10, 0x5D0)}, "controller10_flags_clear": {4: (0x0F, -1)}}.get(spawn_set["id"], {})
+				for case in instance["native_pose_resolver"]["cases"]:
+					if case["result"] in arrivals: case["arrival_message_index"], case["arrival_event_flag"] = arrivals[case["result"]]
 			instances.append(instance)
 	world.bind_scripted_interactions(stage, instances, overlay)
 	if stage == "ST08":

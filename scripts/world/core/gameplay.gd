@@ -302,6 +302,11 @@ func _select_stream_room(index: int, transition: bool = false) -> bool:
 			return false
 		player.reset_at(spawn_position)
 	_set_current_area(area)
+	# The room was initialised before the player stood in it; actors placed by the arrival position wait for that pose.
+	var room: Node3D = room_stream.room_root(stage, area)
+	if bool(room.get_meta("native_deferred_pose", false)):
+		await preload("res://scripts/world/actors/native_props.gd").initialize_into(room, stage, area, native_context)
+		room_stream._apply_room_lighting(room, stage, area)
 	player.set_physics_process(not transition)
 	game_hud.set_health(player.health, player.max_health)
 	previous_player_position = player.global_position

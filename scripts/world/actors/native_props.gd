@@ -393,6 +393,14 @@ static func _load_actor(parent: Node3D, path: String, entry: Dictionary, model: 
 	if int(entry.get("actor_class", -1)) == 0 and int(interaction.get("actor_state", -1)) == 1 and ((str(entry.get("stage", "")) == "ST08" and str(entry.get("source_record_ram", "")) == "0x800f5284" and str(interaction.get("actor_callback", "")).to_lower() == "0x800e93ec") or (str(entry.get("stage", "")) == "ST09" and str(entry.get("source_record_ram", "")) == "0x800f2d00" and str(interaction.get("actor_callback", "")).to_lower() == "0x800e9d0c")):
 		var follower := preload("res://scripts/world/actors/native_follower.gd").new(); follower.name = "NativeFollower"; node.add_child(follower)
 		if not follower.configure(node, entry, native_context): follower.queue_free()
+	if str(entry.get("stage", "")) == "ST08" and str(entry.get("source_record_ram", "")) == "0x800f5298":
+		var head_track := preload("res://scripts/world/actors/native_head_track.gd").new(); head_track.name = "NativeNpcBehavior"; node.add_child(head_track)
+		var walker := parent; var host: Node3D = null
+		while walker != null and host == null:
+			if walker.get_node_or_null("Player") != null: host = walker as Node3D
+			walker = walker.get_parent() as Node3D
+		if host != null and head_track.configure(node, host.get_node("Player"), host): head_track.stand()
+		else: head_track.queue_free()
 	if str(entry.get("native_follower_profile", "")) == "tundra":
 		var follower := preload("res://scripts/world/actors/native_follower.gd").new(); follower.name = "NativeFollower"; node.add_child(follower)
 		if not follower.configure(node, entry, native_context): follower.queue_free()

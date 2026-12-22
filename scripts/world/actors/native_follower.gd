@@ -25,6 +25,7 @@ var gameplay: Node3D
 var tundra := false
 var stop_control := -1
 var river_detour := false
+var head_track: Node
 func configure(owner: Node3D, entry: Dictionary, context: Dictionary) -> bool:
 	spawn_entry = entry.duplicate(true)
 	tundra = str(entry.get("native_follower_profile", "")) == "tundra"
@@ -46,6 +47,9 @@ func configure(owner: Node3D, entry: Dictionary, context: Dictionary) -> bool:
 	var ground := Motion.ray(actor, Vector3(actor.global_position.x, maxf(actor.global_position.y, player.global_position.y) + 1.0, actor.global_position.z), actor.global_position - Vector3.UP * 2.0)
 	if not ground.is_empty() and (ground["normal"] as Vector3).y >= 0.65: actor.global_position.y = (ground["position"] as Vector3).y
 	waypoint = actor.global_position
+	if str(entry.get("source_record_ram", "")) == "0x800f5284":
+		head_track = preload("res://scripts/world/actors/native_head_track.gd").new(); head_track.name = "NativeHeadTrack"; add_child(head_track)
+		if not head_track.configure(actor, player, gameplay): head_track.queue_free(); head_track = null
 	return true
 func native_tick() -> void:
 	if not is_instance_valid(actor) or not is_instance_valid(player): return
@@ -54,7 +58,8 @@ func native_tick() -> void:
 			var parent := actor.get_parent() as Node3D; var point := parent.to_local(player.global_position); var context := native_context.duplicate(true); context["native_player_pose_raw"] = [roundi(-point.x * 256.0), roundi(-point.y * 256.0), roundi(point.z * 256.0), roundi(-player.player_model.rotation.y * 4096.0 / TAU) & 4095]; var pose := preload("res://scripts/world/actors/native_interaction.gd").resolve_pose(spawn_entry, context)
 			if not pose.is_empty():
 				actor.position = Vector3(pose["position"][0], pose["position"][1], pose["position"][2]); heading = int(pose["yaw_raw"]); actor.rotation.y = -float(heading) * TAU / 4096.0
-				if int(pose.get("arrival_message_index", -1)) >= 0: _arrival_message.call_deferred(int(pose["arrival_message_index"]))
+				var once := int(pose.get("arrival_event_flag", -1))
+				if int(pose.get("arrival_message_index", -1)) >= 0 and (once < 0 or _take_flag(once)): _arrival_message.call_deferred(int(pose["arrival_message_index"]))
 		var ground := Motion.ray(actor, Vector3(actor.global_position.x, maxf(actor.global_position.y, player.global_position.y) + 1.0, actor.global_position.z), actor.global_position - Vector3.UP * 2.0)
 		if not ground.is_empty() and (ground["normal"] as Vector3).y >= 0.65: actor.global_position.y = (ground["position"] as Vector3).y
 		waypoint = actor.global_position; floor_initialized = true
@@ -78,7 +83,7 @@ func native_tick() -> void:
 				if distance < (512 if tundra and mode == 2 else 256) and (not tundra or mode == 1 or animation_clock.record_flags & 128):
 					if tundra: stop_control = 6 if mode == 2 else 5
 					_state(0)
-				elif not tundra and _distance(actor.global_position, waypoint) < 128: _state(2 if mode == 1 else 1)
+				elif not tundra and _distance(actor.global_position, waypoint) < 128: _state(3 if mode == 1 else 1)
 				elif mode == 1 and distance > 1024 and (not tundra or animation_clock.record_flags & 128): _state(2)
 		3:
 			if not entered: control = 1; speed = 128; avoidance_timer = 0; entered = true
@@ -97,12 +102,19 @@ func native_tick() -> void:
 			else: vertical_speed += 64
 	if control != animation_clock.current_control: animation_clock.play_control(control)
 	else: animation_clock.native_tick()
+	if is_instance_valid(head_track): head_track.step(mode not in [3, 4])
 	_update_waypoint()
 func begin_talk() -> void:
 	stop_control = -1
 	_state(4); animation_clock.play_control(0)
 func end_talk() -> void:
 	_state(0)
+## The original clears the flag as it opens the message (ST08T 0x800EEA04, GAME 0x800C0584).
+func _take_flag(id: int) -> bool:
+	var flags: Dictionary = gameplay.native_context.get("event_flags", {}); var key: Variant = id if flags.has(id) or not flags.has(str(id)) else str(id)
+	if not bool(flags.get(key, false)): return false
+	flags[key] = false; gameplay.native_context["event_flags"] = flags; gameplay.event_script.update_native_context(gameplay.native_context); gameplay.event_script.native_context_changed.emit(str(spawn_entry["stage"]), gameplay.native_context)
+	return true
 func _state(value: int) -> void: mode = value; entered = false; actor.set_meta("native_actor_state", mode)
 func _turn(desired: int, maximum: int) -> void:
 	var difference: int = ((desired - heading + 2048) & 4095) - 2048; heading = (heading + clampi(difference, -maximum, maximum)) & 4095; actor.rotation.y = -float(heading) * TAU / 4096.0
@@ -136,7 +148,8 @@ func _angle(first: Vector3, second: Vector3) -> int:
 	return angle & 4095
 func _arrival_message(index: int) -> void:
 	if not is_instance_valid(actor) or not is_instance_valid(gameplay): return
-	var original := preload("res://scripts/world/actors/native_interaction.gd").binding(actor).duplicate(true); var source := original.duplicate(true); source["message_index"] = index; source["request_kind"] = 0x10; actor.set_meta("native_interaction", source); await gameplay._talk_to_npc(actor)
+	var original := preload("res://scripts/world/actors/native_interaction.gd").binding(actor).duplicate(true); var source := original.duplicate(true); source["message_index"] = index; if tundra: source["request_kind"] = 0x10
+	actor.set_meta("native_interaction", source); await gameplay._talk_to_npc(actor)
 	if is_instance_valid(actor): actor.set_meta("native_interaction", original)
 func _physics_process(delta: float) -> void:
 	if is_instance_valid(gameplay) and gameplay.has_meta("native_landing_active") and bool(gameplay.get_meta("native_landing_active")): actor.visible = false; return
