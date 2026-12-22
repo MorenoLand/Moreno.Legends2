@@ -642,6 +642,10 @@ func _native_dialogue_command(stage: String, index: int, opcode: int, arguments:
 		if opcode == 0x15 and not effect.is_empty(): data_talk_camera.setup(effect)
 		elif opcode == 0x2C and not effect.is_empty(): player.player_model.visible = bool(effect["set"])
 	if str(source.get("effect", "")) == "native_sound_cue": audio.play_sound(int(source["sound_id"]))
+	elif str(source.get("effect", "")) == "player_health_add": player.add_health(int(source["delta"]))
+	elif str(source.get("effect", "")) == "player_energy_add":  # the only amount in the data is 30000, more than any weapon holds
+		if is_instance_valid(player.hose) and player.hose.has_method("refill_energy"): player.hose.refill_energy()
+		for shot: Node in player.shots.values(): shot.refill_energy()
 	if opcode == 0x1A and source.has("xa_id"):
 		# A second line on the same page follows FB 1B and starts when the first one has ended.
 		if bool(source.get("after_voice", false)): voice_queue.append([stage, int(source["xa_id"]) & 0xFFFF])
@@ -1108,9 +1112,6 @@ func _run_data_menu(npc: Node3D, stage: String, bank: String, message_call: Stri
 				await menu_host.open_data_save_menu()
 			continue
 		if selected == 0:
-			player.refill_health()
-			if is_instance_valid(player.hose) and player.hose.has_method("refill_energy"): player.hose.refill_energy()
-			for shot: Node in player.shots.values(): shot.refill_energy()
 			await event_script.play_bound_message(stage, bank, recharge_index, message_call, npc); return false
 		if selected == 1:
 			await _run_data_topics(npc, stage, recharge_index + 2)

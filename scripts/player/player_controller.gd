@@ -1358,6 +1358,9 @@ func _update_roll(delta: float) -> void:
 	velocity = side * float(speed) * 25.0 / 4096.0
 	velocity.y = -float(roll_vertical) * 25.0 / 4096.0 if roll_phase in ["leap", "fall"] else _slope_velocity()
 	move_and_slide()
+func add_health(amount: int) -> void:
+	health = clampi(health + amount, 0, max_health)
+	health_changed.emit(health, max_health)
 func refill_health() -> void:
 	health = max_health
 	health_changed.emit(health, max_health)

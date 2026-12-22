@@ -270,7 +270,7 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 					window_state["flags"] = int(window_state.get("flags", 0)) & ~0x10000; current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
 				0x1C:
 					window_state["flags"] = int(window_state.get("flags", 0)) | 0x10000
-				0x19:
+				0x19, 0x34, 0x35:
 					if arguments.size() != 2: return {"supported": false}
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
 				0x37:
@@ -319,6 +319,10 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 				0x3F:
 					if arguments.size() != 3 or not simulated_context.has("native_save_byte44"): return {"supported": false}
 					var state := int(simulated_context["native_save_byte44"]); target = int(arguments[state]) if state >= 0 and state < 3 else 0xFF
+				0x04:
+					if arguments.size() != 2: return {"supported": false}
+					pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(((int(arguments[0]) << 8) | int(arguments[1])) + 1); page_choices.append({}); page_commands.append(current_page_commands)
+					return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
 				0xFD:
 					if arguments.size() != 4: return {"supported": false}
 					var wait := (int(arguments[0]) << 8) | int(arguments[1]); pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(wait + 1); page_choices.append({}); page_commands.append(current_page_commands); current_page_commands = []; page_text = ""; page_speed_counts.clear()

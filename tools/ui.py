@@ -458,7 +458,7 @@ def native_item_text(code):
 	return decode_native_text(executable[start:cursor])
 def native_program_trace(data, payload_offset, payload_size, message_offset, entry_offsets):
 	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; text_mode = False; runs = []; commands = []; unresolved = []; status = "bank_end"
-	lengths.update({0x07: 4, 0x0B: 2, 0x23: 3, 0x48: 3, 0x49: 3, 0x4A: 3, 0x4B: 3, 0x13: 4, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
+	lengths.update({0x07: 4, 0x0B: 2, 0x23: 3, 0x48: 3, 0x49: 3, 0x4A: 3, 0x4B: 3, 0x13: 4, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6, 0x04: 4, 0x34: 4, 0x35: 4})
 	for _ in range(2048):
 		if cursor >= payload_size: break
 		value = data[payload_offset + cursor]
@@ -496,6 +496,8 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		elif opcode in (0x10, 0x39): command.update(effect="choice_wait", choice_count=args[0], cursor_coordinates=[list(args[index:index + 2]) for index in range(1, len(args), 2)], cancel_selects_index=args[0] if opcode == 0x39 else None, cancel_enabled=opcode == 0x39, selection_source="message_context.flags bits8..11", source=("4CA14 accepts Cross and Triangle" if opcode == 0x39 else "4C9A4 calls 4CA14 with a1=0: Triangle is skipped at 4CB7C, only Cross confirms") + ";4CC94 skips3+2*count")
 		elif opcode in (0x18, 0x24): command.update(effect="page_advance_wait", continuation_arrow=opcode == 0x18, native_wait="Cross pressed or Triangle previously held advances the existing page; no branch argument", source="SLES4D060 sets flag10;4DB84 also sets200000 which suppresses arrow at4B7C0..4B7D4")
 		elif opcode in (0x26, 0x27): command.update(effect="event_flag_set" if opcode == 0x26 else "event_flag_clear", flag_id=(args[0] << 8) | args[1])
+		elif opcode == 0x04: command.update(effect="delayed_close", delay_ticks=(args[0] << 8) | args[1], source="SLES0x8004C2D8..4C348: counts context+4 down once per update and closes the window through0x80048764 when it passes zero")
+		elif opcode in (0x34, 0x35): command.update(effect="player_health_add" if opcode == 0x34 else "player_energy_add", delta=int.from_bytes(args, "big", signed=True), value_address="0x8008C110" if opcode == 0x34 else "0x8008C232", source="SLES0x8004E1F4..4E24C calls0x80044070" if opcode == 0x34 else "SLES0x8004E250..4E2A8 calls0x8004411C, capped at player+0x190")
 		elif opcode == 0x2C: command.update(effect="player_flags_bit2", enabled=bool(args[0]), source_player="0x8008C0A0 byte0 bit0x02", source_consumer="SLES0x80023110 gates231C8; mesh-visibility semantic is not yet established")
 		elif opcode == 0x29: command.update(effect="message_context_flags", set_mask=0x20000 if args[0] == 0 else 0, clear_mask=0 if args[0] == 0 else 0x20000, predicate="argument==0 sets bit0x20000; nonzero clears", source="SLES0x8004DDC8..4DE14")
 		elif opcode == 0x1D: command.update(effect="message_context_flags", set_mask=0, clear_mask=0x10000, source="SLES0x8004D23C..4D260")
