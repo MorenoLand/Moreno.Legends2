@@ -288,7 +288,7 @@ func _loaded(opened := true) -> void:
 	_drain_bridge()  # the chosen model archive has to be in place before the first views and gauges
 	difficulty = int(gameplay.native_context.get("native_save_byte16", 0))
 	session.begin(number, area, pending_story, flags, difficulty)
-	flags_shadow = session.read_flags()
+	flags_shadow = session.entry_flags
 	_stop_on_fault()
 	last_story = pending_story
 	last_committed = pending_story

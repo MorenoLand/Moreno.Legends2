@@ -51,6 +51,8 @@ var machine: Machine
 var hle := Hle.new()
 var stage := ""
 var manifest := {}
+## The event flags as the stage load found them; what the stage set-up changed (door locks such as ST3D 0x711) is the difference to the flags after begin().
+var entry_flags := PackedByteArray()
 var frame_count := 0
 var directory := DIRECTORY
 var loaded_module := ""
@@ -100,6 +102,7 @@ func begin(stage_number: int, area: int, story: int, flags := {}, difficulty := 
 	for id in flags:
 		if flags[id]:
 			set_flag(int(id))
+	entry_flags = read_flags()
 	machine.call_function(0x800BA374)
 	machine.call_function(0x800BA48C, 0)
 	machine.put8(GAME_BLOCK, PLAYING)
