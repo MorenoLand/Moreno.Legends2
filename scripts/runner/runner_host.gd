@@ -525,7 +525,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if stage == "ST0D" and event.is_action_pressed("special") and not bool(gameplay.dialogue_box.get("active")):
 		var player = gameplay.player
 		lift_pressed = player.combat_allowed and player.active_special() == 0 and player.is_on_floor() and player.hurt_phase.is_empty() and player.interaction_role.is_empty() and player.special_action.is_empty() and not is_instance_valid(player.carried_actor)
-	if scene_mode and event.is_action_pressed("ui_cancel"):
+	var question: Dictionary = gameplay.dialogue_box.current_native_choice if bool(gameplay.dialogue_box.get("active")) else {}
+	if scene_mode and event.is_action_pressed("ui_cancel") and (question.is_empty() or bool(question.get("cancel_disabled", false))):  # an open question takes the key as its own cancel
 		start_ticks = START_TICKS
 		start_mask = START_MASK
 		get_viewport().set_input_as_handled()

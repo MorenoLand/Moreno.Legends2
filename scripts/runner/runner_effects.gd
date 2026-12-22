@@ -10,6 +10,11 @@ const CANVAS := [0, 1, 2, 1]
 const ALL := 0
 const SOLID := 1
 const BLENDED := 2
+## Passes per blend rate as [canvas, texture pixels, vertex alpha]: a polygon drawn whole, or its opaque pixels and then its blended ones.
+const WHOLE := [[[0, ALL, 1.0]], [[1, ALL, 1.0]], [[2, ALL, 1.0]], [[1, ALL, 1.0]]]
+const SPLIT := [[[0, SOLID, 1.0], [0, BLENDED, 0.5]], [[0, SOLID, 1.0], [1, BLENDED, 1.0]], [[0, SOLID, 1.0], [2, BLENDED, 1.0]], [[0, SOLID, 1.0], [1, BLENDED, 0.25]]]
+const TRIANGLE := [[0, 1, 2]]
+const QUAD := [[0, 1, 2], [1, 2, 3]]
 
 var vram := PackedByteArray()
 var textures: Dictionary = {}
@@ -91,6 +96,7 @@ func build(frame_packets: Array, projection: int, fov: float, size: Vector2) -> 
 			if textured:
 				key = int(packet["tpage"]) | (int(packet["clut"]) << 16) | (int(step[1]) << 32)
 				texture = _texture(int(packet["tpage"]), int(packet["clut"]), int(step[1]))
+				if texture == null: continue
 			var list: Array = result[step[0]]
 			if list.is_empty() or list[-1]["key"] != key:
 				list.append({"key": key, "texture": texture, "points": PackedVector2Array(), "colors": PackedColorArray(), "uvs": PackedVector2Array(), "indices": PackedInt32Array()})
@@ -150,30 +156,35 @@ func build_world(data: Dictionary) -> Array:
 				var view := Vector3((vertices[index].x - centre.x) * depth / projection, (vertices[index].y - centre.y) * depth / projection, depth) - translation
 				var raw: Vector3 = (rows[0] as Vector3) * view.x + (rows[1] as Vector3) * view.y + (rows[2] as Vector3) * view.z
 				points.append(Vector3(-raw.x, -raw.y, raw.z) / 256.0)
-			var passes: Array = [[CANVAS[abr], ALL, 1.0]]
-			if translucent and textured:
-				passes = [[0, SOLID, 1.0], [CANVAS[abr], BLENDED, RATE[abr]]]
-			for step: Array in passes:
+			var corners := PackedInt32Array()
+			for triangle: Array in QUAD if points.size() == 4 else TRIANGLE:
+				if absf((vertices[triangle[1]] - vertices[triangle[0]]).cross(vertices[triangle[2]] - vertices[triangle[0]])) >= 1.0: corners.append_array(PackedInt32Array(triangle))
+			if corners.is_empty(): continue
+			var positions := PackedVector3Array()
+			var uvs := PackedVector2Array()
+			for corner in corners:
+				positions.append(points[corner])
+				if textured: uvs.append(packet_uvs[corner] / 256.0)
+			for step: Array in SPLIT[abr] if translucent and textured else WHOLE[abr]:
 				var blend: int = step[0] + 1 if step[0] > 0 else int(step[2] < 1.0 or translucent and not textured)
 				var key := -1
 				var texture: Texture2D = null
 				if textured:
 					key = int(packet["tpage"]) | (int(packet["clut"]) << 16) | (int(step[1]) << 32)
 					texture = _texture(int(packet["tpage"]), int(packet["clut"]), int(step[1]))
+					if texture == null: continue
 				if result.is_empty() or result[-1]["key"] != key or result[-1]["blend"] != blend:
 					result.append({"key": key, "blend": blend, "texture": texture, "positions": PackedVector3Array(), "colors": PackedColorArray(), "uvs": PackedVector2Array(), "indices": PackedInt32Array()})
 				var batch: Dictionary = result[-1]
-				for triangle: Array in [[0, 1, 2], [1, 2, 3]] if points.size() == 4 else [[0, 1, 2]]:
-					if absf((vertices[triangle[1]] - vertices[triangle[0]]).cross(vertices[triangle[2]] - vertices[triangle[0]])) < 1.0:
-						continue
-					var base: int = batch["positions"].size()
-					for corner: int in triangle:
-						batch["positions"].append(points[corner])
-						var color := packet_colors[corner]
-						batch["colors"].append(Color(minf(color.r * 2.0, 1.0), minf(color.g * 2.0, 1.0), minf(color.b * 2.0, 1.0), step[2]) if textured else Color(color.r, color.g, color.b, RATE[abr] if translucent else 1.0))
-						if textured:
-							batch["uvs"].append(packet_uvs[corner] / 256.0)
-					batch["indices"].append_array(PackedInt32Array([base, base + 1, base + 2]))
+				var tints := PackedColorArray()
+				for color in packet_colors:
+					tints.append(Color(minf(color.r * 2.0, 1.0), minf(color.g * 2.0, 1.0), minf(color.b * 2.0, 1.0), step[2]) if textured else Color(color.r, color.g, color.b, RATE[abr] if translucent else 1.0))
+				var base: int = batch["positions"].size()
+				batch["positions"].append_array(positions)
+				batch["uvs"].append_array(uvs)
+				for index in corners.size():
+					batch["colors"].append(tints[corners[index]])
+					batch["indices"].append(base + index)
 	return result.filter(func(batch: Dictionary) -> bool: return not batch["positions"].is_empty())
 
 
@@ -240,6 +251,7 @@ func _draw_mode(canvas: Control, mode: int) -> void:
 		RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), batch["indices"], batch["points"], batch["colors"], batch["uvs"], PackedInt32Array(), PackedFloat32Array(), texture.get_rid() if texture != null else RID())
 
 
+## The page through one palette; null when no texel of the kind is on it, so its pass draws nothing.
 func _texture(tpage: int, clut: int, kind: int) -> Texture2D:
 	var key := tpage | (clut << 16) | (kind << 32)
 	if textures.has(key):
@@ -251,6 +263,7 @@ func _texture(tpage: int, clut: int, kind: int) -> Texture2D:
 	var palette_y := clut >> 6
 	var data := PackedByteArray()
 	data.resize(256 * 256 * 4)
+	var filled := false
 	for v in 256:
 		var row := ((base_y + v) * VRAM_WIDTH + base_x) * 2
 		for u in 256:
@@ -269,6 +282,7 @@ func _texture(tpage: int, clut: int, kind: int) -> Texture2D:
 				data[offset + 1] = ((word >> 5) & 31) << 3
 				data[offset + 2] = ((word >> 10) & 31) << 3
 				data[offset + 3] = 255
-	var texture := ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_RGBA8, data))
+				filled = true
+	var texture: Texture2D = null if not filled else ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_RGBA8, data))
 	textures[key] = texture
 	return texture
