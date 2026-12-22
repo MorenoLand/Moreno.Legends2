@@ -338,7 +338,7 @@ func _voice_request(sound_id: int, point: Vector3, mode: int, looped := false) -
 	player.stream = looped_stream(_sound_stream(key, entry), {"looped": true, "loop_begin_frame": source.get("loop_start_frame", 0), "sample_rate": source.get("sample_rate", 44100)}) if looped else _sound_stream(key, entry); player.volume_db = linear_to_db((left + right) * 0.5) if left + right > 0.0 else -80.0
 	if not OS.has_feature("web"): (AudioServer.get_bus_effect(AudioServer.get_bus_index(player.bus), 0) as AudioEffectPanner).pan = (right - left) / (right + left) if left + right > 0.0 else 0.0
 	voices[voice] = {"looped": looped, "until": now + (3600000 if looped else int(float(source.get("duration_seconds", 0.0)) * 1000.0)), "priority": priority, "distance": int(voices.get(voice, {}).get("distance", 0)), "levels": levels, "native_distance": distance, "sound": sound_id}
-	player.play()
+	player.pitch_scale = 1.0; player.play()
 func _native_sqrt(value: int) -> int:
 	if value <= 0: return 0
 	var zeros := 0
@@ -364,6 +364,13 @@ func loop_sound(sound_id: int, active: bool) -> void:
 	if active: _voice_request(sound_id, Vector3.ZERO, 0, true); return
 	for voice: int in voices.keys():
 		if bool(voices[voice].get("looped", false)) and int(voices[voice]["sound"]) == sound_id: voices[voice]["until"] = 0; voices[voice]["looped"] = false; _voice_player(voice).stop()
+## SLES 0x8001E804..0x8001E86C: the voice table's bend adds bend/128 of the pitch an octave above the note (below it for a negative bend) to the tuned pitch.
+func bend_loop(sound_id: int, bend: int) -> void:
+	for voice: int in voices:
+		if not bool(voices[voice].get("looped", false)) or int(voices[voice]["sound"]) != sound_id: continue
+		var fine := str(manifest["effects"].get(_cue_key(sound_id), {}).get("raw_tone", "")).hex_decode()
+		var tuned := 1.0 + (float(fine[9]) / 128.0 * (pow(2.0, 1.0 / 12.0) - 1.0) if fine.size() > 9 else 0.0)
+		_voice_player(voice).pitch_scale = maxf(1.0 + float(bend) / 128.0 * (2.0 if bend > 0 else 0.5) / tuned, 0.01)
 func _ensure_buses() -> void:
 	for name in ["BGM", "SE"]:
 		if AudioServer.get_bus_index(name) >= 0: continue

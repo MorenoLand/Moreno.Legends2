@@ -11,6 +11,7 @@ signal died
 signal special_sound_requested(sound_id: int)
 signal hold_ended(holder: Node3D, escaped: bool)
 signal loop_sound_requested(sound_id: int, active: bool)
+signal loop_bend_requested(sound_id: int, bend: int)
 ## Logic runs at 25 Hz (SLES main loop: two vblanks at 50 Hz). Clips are keyed 30 per record tick, so they play at 25/30 to advance one record tick per logic tick; clip-time values (/ 30.0) stay in clip seconds.
 const TICK_HZ := 25.0
 const CLIP_RATE := 25.0 / 30.0
@@ -1432,6 +1433,7 @@ func _skate_tick() -> void:
 				elif code == 1: _skate_play(0x3A); skate_sub = 5
 				elif _skate_done(): _skate_play(0x34)
 			if entry != 4: special_sound_requested.emit(0x9E)
+			loop_bend_requested.emit(0x9D, (-skate_speed - 0x280) >> 4)
 		7: _skate_play(0x32); _skate_steer(0x20); loop_sound_requested.emit(0x9D, false); special_sound_requested.emit(0x9F); skate_sub = 8
 		8:
 			skate_speed = mini(skate_speed + (8 if ice_slip_ticks > 0 else 0x28), 0); _skate_steer(0x20)

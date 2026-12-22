@@ -236,7 +236,7 @@ func _ready() -> void:
 	player.died.connect(_player_died)
 	player.fired.connect(_on_player_fired)
 	player.special_sound_requested.connect(audio.play_sound)
-	player.loop_sound_requested.connect(audio.loop_sound)
+	player.loop_sound_requested.connect(audio.loop_sound); player.loop_bend_requested.connect(audio.bend_loop)
 	if is_instance_valid(player.hose): player.hose.gauge_changed.connect(_special_gauge.bind(15))
 	for id: int in player.shots: player.shots[id].gauge_changed.connect(_special_gauge.bind(id))
 	playable = await _select_area(initial_area)
