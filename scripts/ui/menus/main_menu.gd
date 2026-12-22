@@ -25,6 +25,9 @@ var clear_difficulty := 0
 const DIFFICULTY_FLAGS := {0: [0x3D8, 0x3B3], 1: [0x3D7], 3: [0x3D5, 0x225], 4: [0x3D4]}
 signal handover_committed
 var data_save_menu_active := false
+## The save the ending offers: the game as it was at ST4C's door to the boss room (area 3, 0x800E76B0 copies it to 0x8010FC00).
+var clear_snapshot := {}
+var clear_saving := false
 var opening: Control
 var opening_loading := false
 var quitting := false
@@ -467,6 +470,7 @@ func _activate_candidate(candidate: Node3D, previous: Node3D, state: Dictionary,
 	gameplay.stage_transition_requested.connect(_stage_transition)
 	gameplay.stage_preload_requested.connect(_prepare_handover)
 	gameplay.location_requested.connect(_load_location)
+	gameplay.room_changed.connect(_take_clear_snapshot)
 	gameplay.achievement_earned.connect(_unlock_achievement)
 	gameplay.game_over_requested.connect(_game_over)
 	gameplay.title_requested.connect(_main_menu)
@@ -581,6 +585,21 @@ func _stage_transition(route: Dictionary) -> void:
 	if state.is_empty(): previous.cancel_stage_transition(); return
 	await _start_session(state)
 	if is_instance_valid(previous) and gameplay == previous: await previous.transition_overlay.request(int(route.get("native_entry_fade", 0xFF))); previous.cancel_stage_transition()
+## ST4C 0x800E76C8..0x800E76E0: the copy stands at raw (240, 0, -858) with yaw 0, in front of the door.
+func _take_clear_snapshot(stage: String, area: int) -> void:
+	if stage != "ST4C" or area != 4 or not is_instance_valid(gameplay): return
+	clear_snapshot = gameplay.save_state(true).duplicate(true)
+	if clear_snapshot.is_empty(): return
+	clear_snapshot["area"] = 3
+	clear_snapshot["player"]["position"] = [-240.0 / 256.0, 0.0, -858.0 / 256.0]; clear_snapshot["player"]["yaw"] = 0.0
+	clear_snapshot["player"]["camera_rotation"] = [clear_snapshot["player"]["camera_rotation"][0], 0.0, 0.0]
+## The ending's save (ST54 0x800F0704): the copy above with the cleared difficulty; without one (a game started past that door) there is nothing to save.
+func open_clear_save_menu() -> void:
+	if clear_snapshot.is_empty(): return
+	clear_snapshot["native_context"]["native_save_word1C"] = _clear_difficulty()
+	clear_saving = true
+	await open_data_save_menu("Save your cleared game data?")
+	clear_saving = false
 func _save_game() -> void:
 	if session_loading or not is_instance_valid(gameplay): return
 	save_menu.refresh(saves.entries(), true)
@@ -599,7 +618,7 @@ func _load_save(id: String) -> void:
 		if FileAccess.file_exists(saves.directory.path_join(id + ".json")) and not await save_menu.confirm_load(true): audio.play_ui("menu_cancel"); return
 		audio.play_ui("menu_confirm"); save_menu.show_loading(); session_loading = true
 		await RenderingServer.frame_post_draw
-		var saved_id: String = saves.write(gameplay.save_state(data_save_menu_active), id)
+		var saved_id: String = saves.write(clear_snapshot if clear_saving else gameplay.save_state(data_save_menu_active), id)
 		session_loading = false
 		if saved_id.is_empty():
 			save_menu.set_message(saves.error)
@@ -617,12 +636,16 @@ func _load_save(id: String) -> void:
 	if not await save_menu.confirm_load(): audio.play_ui("menu_cancel"); return
 	audio.play_ui("menu_confirm"); save_menu.show_loading()
 	await _start_session(data["state"], "ST04", 0, {}, true)
-func open_data_save_menu() -> bool:
+func open_data_save_menu(prompt := "") -> bool:
 	if session_loading or not is_instance_valid(gameplay): return false
 	data_save_menu_active = true; save_menu.refresh(saves.entries(), true)
+	if not prompt.is_empty(): save_menu.set_message(prompt)
 	if not saves.error.is_empty(): save_menu.set_message(saves.error)
+	var results: Array[bool] = []
+	data_save_menu_finished.connect(func(value: bool): results.append(value), CONNECT_ONE_SHOT)  # a choice made while the page still slides in counts
 	await _show("saves")
-	var saved: bool = await data_save_menu_finished
+	while results.is_empty(): await get_tree().process_frame
+	var saved: bool = results[0]
 	data_save_menu_active = false
 	if is_instance_valid(gameplay): await _resume()
 	return saved

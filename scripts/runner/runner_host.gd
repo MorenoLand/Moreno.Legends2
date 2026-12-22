@@ -29,6 +29,7 @@ const SCENE_ACTIVE := 0x8007CEC0
 ## Pad words the original reads: buttons pressed this frame (bit 3 is Start, which GAME 0x800C10B4 turns into a scene skip) and how many ticks the port holds it, so a tap is seen on both parities of the scratch frame byte the skip tests.
 const PAD_PRESSED := 0x8009BEEC
 const START_MASK := 0x8
+const CONFIRM_MASK := 0x4000
 const START_TICKS := 3
 ## The game mode word (GAME block +0) the runner's frames settle at, and the field mode the skip test GAME 0x800C10B4 requires.
 const FIELD_IDLE := 0x200
@@ -45,6 +46,8 @@ const LIFE := 0x70
 const ZENNY := 0x8009C810  # the wallet word of the game block (+0x28), read by the Status screen at SLES 0x8004FB60
 ## SLES main loop state word: the tutorial's end (ST4A area 0 handler 0x800E74B8..0x800E7504, after message 0x2D set flag 0x68E) starts the screen wipe, then stores 2 here and points the main loop at the title (0x800128D4(0x80012B48)).
 const LOOP_STATE := 0x80078F80
+## Step of the ending's save prompt (ST54 0x800EF74C, table 0x800F6ED8): 4 looks for a memory card, 1 closes the prompt and lets the scene go on.
+const CLEAR_SAVE_STEP := 0x800F6F10
 const LOOP_TITLE := 2
 const FLAG_BYTES := 256
 ## Saved halfwords of the game block the dialogue adds to (event_script opcode 0x37 modes 1 and 2: the Pokte donation total spent by ST25's rebuild handler) and the context keys that mirror them; +0x1C is the cleared difficulty the ending's results (ST54 0x800EF314) store.
@@ -130,6 +133,12 @@ var hold_released := false
 var defended: Array = []
 var statue: Array = []
 var first_place := 0
+## Roll's follower object in the Calinca Tundra (ST0DT constructor 0x800EBD78: type 0x23, class 96). The port draws its own follower; lifting her runs the original's selection on this one and its slap reaction.
+const ROLL_TYPE := 0x23
+const ROLL_CLASS := 96
+var lift_pressed := false
+var slapped := false
+var slapping_roll: Node3D
 var difficulty := 0
 var player_held := false
 var requested_area := -1
@@ -139,6 +148,7 @@ var built_world: Array = []
 var shake := 0
 var holding := 0
 var start_ticks := 0
+var start_mask := START_MASK
 ## Blade Arm combo: the shot controller (special_blade.gd) sets the press and the tank here and reads the original handler's answer (control, animation frame, tank, done).
 var combo: Dictionary = {}
 const Playback := preload("res://scripts/cinematics/scene_playback.gd")
@@ -433,9 +443,16 @@ func _physics_process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("interact") and not bool(gameplay.dialogue_box.get("active")):
 		interact_pending = true
+	if stage == "ST0D" and event.is_action_pressed("special") and not bool(gameplay.dialogue_box.get("active")):
+		var player = gameplay.player
+		lift_pressed = player.combat_allowed and player.active_special() == 0 and player.is_on_floor() and player.hurt_phase.is_empty() and player.interaction_role.is_empty() and player.special_action.is_empty() and not is_instance_valid(player.carried_actor)
 	if scene_mode and event.is_action_pressed("ui_cancel"):
 		start_ticks = START_TICKS
+		start_mask = START_MASK
 		get_viewport().set_input_as_handled()
+	elif scene_mode and stage == "ST54" and (event.is_action_pressed("interact") or event.is_action_pressed("ui_accept")):
+		start_ticks = START_TICKS
+		start_mask = CONFIRM_MASK  # the results page also goes on with Cross (ST54 0x800EF724)
 
 func _flush_ports() -> void:
 	var machine: Machine = session.machine
@@ -524,14 +541,18 @@ func _tick(batch := 1) -> void:
 		machine.put32(STREAM_CLOCK, session.frame_count / int(NATIVE_HZ))
 	if start_ticks > 0:
 		start_ticks -= 1
-		machine.put16(PAD_PRESSED, START_MASK)
-		if mode == FIELD_IDLE:
+		machine.put16(PAD_PRESSED, start_mask)
+		if mode == FIELD_IDLE and start_mask == START_MASK:
 			machine.put16(Session.GAME_BLOCK, FIELD_RUNNING)
 	var camera := _view_camera()
 	await _frame([camera.fov, get_viewport().get_visible_rect().size] if camera != null else [], batch if start_ticks == 0 else 1)
 	if not is_inside_tree() or finished:
 		return
 	machine.put16(PAD_PRESSED, 0)
+	if stage == "ST54" and machine.u8(CLEAR_SAVE_STEP) == 4 and not busy:
+		await _clear_save(machine)
+		if not is_inside_tree() or finished:
+			return
 	if machine.u16(Session.GAME_BLOCK) == FIELD_RUNNING and mode == FIELD_IDLE:
 		machine.put16(Session.GAME_BLOCK, mode)
 	if grab_view != null:
@@ -831,10 +852,59 @@ func _examine() -> void:
 		_lift_fields(machine)
 		return
 	var pressed := interact_pending
+	var lifting := lift_pressed
 	interact_pending = false
-	if scene_mode or not pressed or bool(gameplay.dialogue_box.get("active")):
+	lift_pressed = false
+	if scene_mode or bool(gameplay.dialogue_box.get("active")):
 		return
-	machine.call_function(0x800CC2F0, PLAYER, 0)
+	if lifting:
+		_lift_roll(machine)
+	elif pressed:
+		machine.call_function(0x800CC2F0, PLAYER, 0)
+
+func _roll(machine: Machine) -> int:
+	for slot in Session.POOL_SLOTS if stage == "ST0D" else 0:
+		var actor: int = Session.POOL_BASE + slot * Session.POOL_STRIDE
+		if machine.u8(actor) & 2 != 0 and machine.u8(actor + 2) == ROLL_TYPE and machine.u8(actor + 4) == ROLL_CLASS:
+			return actor
+	return 0
+
+func _port_roll() -> Node3D:
+	for node: Node3D in level.find_children("*", "Node3D", true, false):
+		if str(node.get_meta("native_role", "")) == "roll_companion":
+			return node
+	return null
+
+## The lift press on Roll: the original's selection in lift mode (GAME 0x800CC1E0 -> 0x800CC2F0 mode 1, bit 25 of the selection word) with her object standing where the port's follower stands. Her frame takes it at ST0DT 0x800EC0B0.
+func _lift_roll(machine: Machine) -> void:
+	var actor := _roll(machine)
+	var node := _port_roll() if actor != 0 else null
+	if node == null:
+		return
+	var local := level.to_local(node.global_position)
+	machine.put32(actor + 0x10, roundi(-local.x * 256.0 * 65536.0))
+	machine.put32(actor + 0x14, roundi(-local.y * 256.0 * 65536.0))
+	machine.put32(actor + 0x18, roundi(local.z * 256.0 * 65536.0))
+	machine.put8(actor, machine.u8(actor) | 1)
+	machine.put8(PLAYER + 0x50, 0)
+	machine.call_function(0x800CC2F0, PLAYER, 1)
+
+## Her state 2 (+8), entered only from that grab test, is the slap: the original object is drawn for it and the port's follower hidden. Returns the object while it lasts.
+func _sync_slap(machine: Machine) -> int:
+	var actor := _roll(machine)
+	if actor == 0 or machine.u8(actor + 8) != 2:
+		if is_instance_valid(slapping_roll):
+			slapping_roll.process_mode = Node.PROCESS_MODE_INHERIT
+			slapping_roll.visible = true
+		slapping_roll = null
+		return 0
+	slapped = true
+	if slapping_roll == null:
+		slapping_roll = _port_roll()
+		if slapping_roll != null:  # her follow script would show her again every frame
+			slapping_roll.process_mode = Node.PROCESS_MODE_DISABLED
+			slapping_roll.visible = false
+	return actor
 
 ## The original block code reads the player's lift fields: GAME 0x800CFABC takes the pickup from a selection word with bit 25 (and starts the player's lift mode 0x10), 0x800CFB24 holds the block at the hands by the lift frame (+0x9C, 0 to 12), 0x800CF998 reports a throw when the selection word is zero again and a drop when the mode is 0x0E or 0x0F.
 func lift_begin(view: Node3D) -> bool:
@@ -1041,9 +1111,10 @@ func _sync_actors() -> void:
 	# The port only owns its classes outside scenes: a scene's actors (Bluecher, Barrel, Roll) are the original's own spawns and the port has no copy of them yet.
 	var in_scene := scene_mode or machine.u8(SCENE_ACTIVE) != 0
 	var bodies := session.solid_bodies()
+	var slapping := _sync_slap(machine)
 	for actor: int in session.actor_slots() + session.effect_slots():
 		var passive := actor >= Session.EFFECT_BASE
-		if not in_scene and port_classes.has(float(machine.u8(actor + 4))):
+		if not in_scene and actor != slapping and port_classes.has(float(machine.u8(actor + 4))):
 			if not passive:
 				machine.put8(actor, machine.u8(actor) & 0xFE)
 			continue
@@ -1287,6 +1358,18 @@ func _begin_scene_camera() -> void:
 	scene_camera.fov = rad_to_deg(2.0 * atan(120.0 / 384.0))
 	level.add_child(scene_camera)
 	scene_camera.make_current()
+
+func _clear_save(machine: Machine) -> void:
+	busy = true
+	var menu_host: Node = gameplay.get_parent()
+	while menu_host != null and not menu_host.has_method("open_clear_save_menu"):
+		menu_host = menu_host.get_parent()
+	_sync_flags_out()
+	if menu_host != null:
+		await menu_host.open_clear_save_menu()
+	if is_inside_tree():
+		machine.put32(CLEAR_SAVE_STEP, 1)
+	busy = false
 
 ## The original's own exit to the title: its wipe is already running (bridge transition event), the port then leaves the session for the title screen.
 func _return_to_title() -> void:

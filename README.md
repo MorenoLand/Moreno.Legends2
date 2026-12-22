@@ -65,8 +65,6 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 
 ### Open bugs
 
-- Two achievements have no trigger yet: Slapped by Roll and Zero Poster. Protector of Carbons needs the Very Hard difficulty, which the menu cannot start.
-- Roll at the Flutter landing: her messages, walking and head turn follow the original code but have not been compared on screen.
 - Web build: the default export is single-threaded, so heavy scenes run slower than on desktop. `export_web.py --threads` builds with worker threads and needs a cross-origin isolated server.
 
 ## Running and building

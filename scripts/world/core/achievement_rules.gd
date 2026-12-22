@@ -47,6 +47,8 @@ const RULES: Array[Dictionary] = [
 	# Parabola gun repaired (ST18 0x800F9D28), which ends the Glyde battle.
 	{"id": "83084", "flags": [0x2E]},
 	{"id": "83154", "messages": [["ST0A", 19]]},
+	# The Zero poster in the ST0A area 1 shop: the wall examine box 17 (GAME 0x800B81CC) in front of it opens message 17.
+	{"id": "83155", "messages": [["ST0A", 17]]},
 	{"id": "83156", "messages": [["ST05", 54], ["ST05", 55], ["ST05", 56], ["ST05", 57], ["ST05", 58], ["ST05", 59]]},
 ]
 # Boss challenges: a fight runs from the boss gauge binding to the boss death flag, or without a "flag" to the gauge actor's hit points going below zero ("defeat" is then awarded too). "armor" is the lowest forbidden body armour (default any), "shoes" a forbidden pair, "after" a flag the fight needs at its end, "group" a [class, count] whose actors must all fall. A key "STxx:class" picks the fight by the gauge actor's class where a stage has several. "minimal" = buster only, no armour, no healing; "damageless" = no damage; "statue" = the gold statue (ST3C object class 0x50) never below full health and not lost. All need license class S (game block +0x16: 0 C, 1 B, 2 A, 3 S, 4 SS).
@@ -205,6 +207,7 @@ func evaluate() -> void:
 		if rule.has("health"): met = met and host.player.max_health >= int(rule["health"]) and int(host.native_context.get("native_canteen", [0, 0])[1]) >= int(rule["tanks"]) and int(host.native_context.get("native_bottle", [0, 0])[1]) >= int(rule["tanks"])
 		if met: _award(str(rule["id"]))
 	var runner: Node = host.get_node_or_null("RunnerHost")
+	if runner != null and runner.slapped: _award("83150")
 	if CIRCUITS.has(stage) and runner != null and runner.first_place > 0 and runner.first_place < int(CIRCUITS[stage][0]): _award(str(CIRCUITS[stage][1]))
 func _message_started(stage: String, index: int) -> void:
 	for rule: Dictionary in RULES:
