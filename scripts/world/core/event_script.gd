@@ -156,7 +156,7 @@ func _on_native_page_started(stage: String, index: int, page_index: int) -> void
 	if stage != active_program_stage or index != active_program_index or page_index < 0: return
 	if page_index > active_page_commands.size(): return
 	var commands: Array = active_tail_commands if page_index == active_page_commands.size() else active_page_commands[page_index]
-	var flags_changed := false
+	var flags_changed := false; var after_voice := false
 	for command: Dictionary in commands:
 		var opcode := int(command["opcode"]); var arguments: Array = command.get("arguments", [])
 		if opcode in [0x26, 0x27] and arguments.size() == 2 and native_context.get("event_flags", null) is Dictionary:
@@ -166,6 +166,8 @@ func _on_native_page_started(stage: String, index: int, page_index: int) -> void
 			flags_changed = true
 		var source_command: Dictionary = command.get("source_command", {}).duplicate(true)
 		if command.has("native_context_mutation"): source_command["native_context_mutation"] = command["native_context_mutation"]
+		if opcode == 0x1B: after_voice = true
+		elif opcode == 0x1A: source_command["after_voice"] = after_voice
 		native_command_requested.emit(stage, index, opcode, arguments, source_command, active_source_actor)
 	if flags_changed: native_context_changed.emit(stage, native_context)
 func _resolved_displayable(resolved: Dictionary) -> bool:
@@ -251,6 +253,8 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 				0x1D:
 					if not arguments.is_empty(): return {"supported": false}
 					window_state["flags"] = int(window_state.get("flags", 0)) & ~0x10000; current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
+				0x1C:
+					window_state["flags"] = int(window_state.get("flags", 0)) | 0x10000
 				0x19:
 					if arguments.size() != 2: return {"supported": false}
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
@@ -313,7 +317,7 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 					pass
 				0x3D:
 					var item_text := str(simulated_context.get("native_item_name", "")); page_text += item_text; _append_speed(page_speed_counts, item_text, page_speed)
-				0x0C, 0x1A, 0x3C:
+				0x0C, 0x1A, 0x1B, 0x3C:
 					if opcode == 0x3C and arguments.size() != 12: return {"supported": false}
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
 				0x31:

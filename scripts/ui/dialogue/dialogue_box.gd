@@ -46,6 +46,7 @@ var pending_typing_sound := false
 var page_ready := false
 var advance_blocker: Callable
 var preparation_blocker: Callable
+var voice_playing: Callable
 var heading_panel: Dictionary = {}
 var choice_sounds := false
 func _ready() -> void:
@@ -120,7 +121,12 @@ func present_message(stage: String, entry: Dictionary) -> Dictionary:
 		if not current_native_choice.is_empty():
 			await choice_completed
 			if bool(entry.get("continue_window", false)): return {"choice_index": current_choice_index}
-		elif native_page_wait_updates[index] > 0: await _wait_native_updates(native_page_wait_updates[index])
+		elif native_page_wait_updates[index] > 0:
+			var page_commands: Array = entry.get("native_page_commands", [])
+			# FB 1B (SLES 0x8004D1C0): the page's delay only starts once its text is drawn and the voice line has ended.
+			if native_index < page_commands.size() and page_commands[native_index].any(func(command: Dictionary) -> bool: return int(command["opcode"]) == 0x1B):
+				while not text_complete or voice_playing.is_valid() and voice_playing.call(): await get_tree().process_frame
+			await _wait_native_updates(native_page_wait_updates[index])
 		else: await advance_requested
 	if not entry.get("native_tail_commands", []).is_empty(): native_page_started.emit(active_stage, active_index, native_pages.size() if native_pages is Array else 1)
 	for command: Dictionary in entry.get("native_tail_commands", []):

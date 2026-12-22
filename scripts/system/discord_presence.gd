@@ -102,7 +102,7 @@ func _build() -> Dictionary:
 	var mine: Variant = game.get("mine_quest")
 	if game.loading: state = "Loading"
 	elif not game.scene_ui_state.is_empty(): state = "In a cutscene"
-	elif is_instance_valid(fire) and fire.started and not fire.finished: state = "Fire mission"
+	elif is_instance_valid(fire) and fire.started and not fire.finished or game.manifest_path.get_base_dir().get_file() == "ST1E": state = "Fire mission"
 	elif is_instance_valid(mine) and is_instance_valid(mine.boss): state = "Mine boss fight"
 	elif get_tree().paused: state = "Paused"
 	return {"details": details.left(100) if details.length() > 1 else "Exploring", "state": state}

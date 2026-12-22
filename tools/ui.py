@@ -458,7 +458,7 @@ def native_item_text(code):
 	return decode_native_text(executable[start:cursor])
 def native_program_trace(data, payload_offset, payload_size, message_offset, entry_offsets):
 	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; text_mode = False; runs = []; commands = []; unresolved = []; status = "bank_end"
-	lengths.update({0x0B: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
+	lengths.update({0x0B: 2, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
 	for _ in range(2048):
 		if cursor >= payload_size: break
 		value = data[payload_offset + cursor]
@@ -499,6 +499,8 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		elif opcode == 0x2C: command.update(effect="player_flags_bit2", enabled=bool(args[0]), source_player="0x8008C0A0 byte0 bit0x02", source_consumer="SLES0x80023110 gates231C8; mesh-visibility semantic is not yet established")
 		elif opcode == 0x29: command.update(effect="message_context_flags", set_mask=0x20000 if args[0] == 0 else 0, clear_mask=0 if args[0] == 0 else 0x20000, predicate="argument==0 sets bit0x20000; nonzero clears", source="SLES0x8004DDC8..4DE14")
 		elif opcode == 0x1D: command.update(effect="message_context_flags", set_mask=0, clear_mask=0x10000, source="SLES0x8004D23C..4D260")
+		elif opcode == 0x1B: command.update(effect="voice_end_wait", source="SLES0x8004D1C0..4D214: with context flag0x2000 clear advances2 once0x8001AFD0 returns nonzero, returns0 (the program resumes on the next update)")
+		elif opcode == 0x1C: command.update(effect="message_context_flags", set_mask=0x10000, clear_mask=0, source="SLES0x8004D218..4D238")
 		elif opcode == 0x19: command.update(effect="native_sound_cue", sound_id=(args[0] << 8) | args[1], source="SLES0x8004D0D8..4D118 calls0x80020160")
 		elif opcode == 0x31: command.update(effect="native_noop", source="SLES0x80048288..4829C advances2 and returns0x101")
 		elif opcode == 0x0A:
@@ -555,6 +557,12 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 	for previous, current in zip(runs, runs[1:]):
 		if previous.get("dynamic") or current.get("dynamic"): previous["text"] += native_run_separator(previous, current)
 	text = "".join(("" if previous is None or previous.get("dynamic") or run.get("dynamic") else "\n") + run["text"] for previous, run in zip([None, *runs], runs))
+	# A run that goes on on the same page keeps the space or line break its edge glyphs hold (decode_native_text trims them).
+	flow = {f"0x{code:02X}" for code in (0x08, 0x09, 0x0C, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x26, 0x27, 0x29, 0x30, 0x33)}
+	for previous, current in zip(runs, runs[1:]):
+		if previous.get("dynamic") or current.get("dynamic"): continue
+		between = [command["opcode"] for command in commands if previous["file_offset"] < command["file_offset"] < current["file_offset"]]; edges = (previous["raw_hex"][-2:], current["raw_hex"][:2])
+		if between and all(code in flow for code in between) and not previous["text"][-1:].isspace() and not current["text"][:1].isspace(): previous["text"] += "\n" if "fc" in edges else " " if "4c" in edges else ""
 	if chr(0x27E6) in text: unresolved.append({"reason": "Native glyph code is not mapped"})
 	redirects = [command for command in commands if command.get("effect", "").endswith("redirect")]; partial = bool(unresolved) or status not in ("0xFF", "stage_request")
 	return {"entrypoint_offset": message_offset, "program_start_offset": message_offset + 2, "program_end_offset": cursor, "program_file_offset": payload_offset + message_offset, "program_bytes_hex": data[payload_offset + message_offset:payload_offset + cursor].hex(), "termination": status, "terminated": status in ("0xFF", "stage_request"), "partial_display": partial, "input_gate_before_text": None, "text_runs": runs, "display_text_runs": runs, "display_text": text, "display_ready": bool(text), "commands": commands, "redirects": redirects, "unresolved": unresolved, "crossed_entrypoints": [offset for offset in entry_offsets if message_offset < offset < cursor]}

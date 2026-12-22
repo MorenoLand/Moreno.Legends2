@@ -28,7 +28,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | King Glydon | ST17 | 3 | All stages | Yes | - |
 | Ruminoa City | ST1A, ST1B | 7 | All stages | Yes | - |
 | Forbidden Island / Sulphur-Bottom scenes | ST1C | 6 | All stages | Yes | - |
-| Flutter fire | ST1E | 3 | Port scripts only | Yes | - |
+| Flutter fire | ST1E | 3 | All stages | Yes | - |
 | Glyde's Base | ST1F, ST30, ST31 | 9 | All stages | Yes | - |
 | Kito Village | ST20 | 2 | All stages | Yes | - |
 | Calbania Plains | ST21, ST22, ST23 | 3 | All stages | Yes | - |

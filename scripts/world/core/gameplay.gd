@@ -93,6 +93,7 @@ var audio_preparing := false
 var voice: AudioStreamPlayer
 var voice_manifests: Dictionary = {}
 var voice_hold := false
+var voice_queue: Array = []
 var voice_loading := false
 var voice_request := 0
 var data_tip_index := 0
@@ -140,6 +141,8 @@ func _ready() -> void:
 	dialogue_box.message_started.connect(_dialogue_started)
 	dialogue_box.advance_blocker = _voice_holds_page
 	dialogue_box.preparation_blocker = func() -> bool: return voice_loading
+	dialogue_box.voice_playing = func() -> bool: return voice_loading or is_instance_valid(voice) and voice.playing
+	dialogue_box.message_finished.connect(func(_stage: String, _index: int) -> void: voice_queue.clear())
 	player.input_blocker = func() -> bool: return bool(dialogue_box.get("active")) and int(event_script.active_window_state.get("window", 0)) != 4 or is_instance_valid(get_node_or_null("RunnerHost")) and get_node("RunnerHost").player_held
 	player.camera_yaw_constraint = func(point: Vector3, yaw: float) -> float: return room_stream.doorway_camera_yaw(point, yaw, player.velocity) if streaming_rooms and is_instance_valid(room_stream) else yaw
 	event_script = Node.new(); event_script.name = "EventScript"; event_script.set_script(preload("res://scripts/world/core/event_script.gd")); add_child(event_script); event_script.configure(dialogue_box, "res://assets/dialogue/manifest.json", native_context); event_script.prepare_stage(stage)
@@ -387,7 +390,7 @@ func _prepare_area(transition: bool = false) -> bool:
 		var audio_stage := manifest_path.get_base_dir().get_file(); var audio_area := int(areas[area_picker.selected]["index"])
 		if await audio.set_stage(audio_stage, audio_area, native_context): _drain_native_actor_audio(audio_stage, audio_area)
 	_queue_entry_scenes(level, manifest_path.get_base_dir().get_file(), int(areas[area_picker.selected]["index"]))
-	if manifest_path.get_base_dir().get_file() == "ST1E":
+	if manifest_path.get_base_dir().get_file() == "ST1E" and not preload("res://scripts/world/actors/native_props.gd").runner_owned("ST1E"):
 		if fire_mission == null:
 			fire_mission = preload("res://scripts/world/missions/fire/fire_mission.gd").new(); fire_mission.name = "FireMission"; add_child(fire_mission)
 			if not fire_mission.configure(self): fire_mission.queue_free(); fire_mission = null
@@ -641,7 +644,10 @@ func _native_dialogue_command(stage: String, index: int, opcode: int, arguments:
 		if opcode == 0x15 and not effect.is_empty(): data_talk_camera.setup(effect)
 		elif opcode == 0x2C and not effect.is_empty(): player.player_model.visible = bool(effect["set"])
 	if str(source.get("effect", "")) == "native_sound_cue": audio.play_sound(int(source["sound_id"]))
-	if opcode == 0x1A and source.has("xa_id"): play_voice(stage, int(source["xa_id"]) & 0xFFFF)
+	if opcode == 0x1A and source.has("xa_id"):
+		# A second line on the same page follows FB 1B and starts when the first one has ended.
+		if bool(source.get("after_voice", false)): voice_queue.append([stage, int(source["xa_id"]) & 0xFFFF])
+		else: voice_queue.clear(); play_voice(stage, int(source["xa_id"]) & 0xFFFF)
 	if opcode == 0x0C: voice_hold = true
 	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FF and preload("res://scripts/ui/menus/shop_menu.gd").supports(stage): shop_pending = true; shop_stage = stage; _release_shop_message.call_deferred()
 	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FD and stage in ["ST04", "ST19"] and FileAccess.file_exists("res://assets/development/development.json"): development_pending = true
@@ -686,6 +692,9 @@ func _dialogue_started(_stage: String, _index: int) -> void:
 func _voice_holds_page() -> bool:
 	voice_hold = voice_hold and is_instance_valid(voice) and voice.playing
 	return voice_hold
+func _next_voice() -> void:
+	if voice_queue.is_empty(): return
+	var next: Array = voice_queue.pop_front(); play_voice(str(next[0]), int(next[1]))
 func play_voice(stage: String, id: int) -> void:
 	voice_request += 1; var request := voice_request; voice_loading = true
 	if (id & 0x7FFF) >= 0x7F00: stage = "COMMON"
@@ -708,7 +717,7 @@ func play_voice(stage: String, id: int) -> void:
 	if request != voice_request: return
 	voice_loading = false
 	if stream == null or not is_inside_tree(): return
-	if not is_instance_valid(voice): voice = AudioStreamPlayer.new(); voice.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; add_child(voice)
+	if not is_instance_valid(voice): voice = AudioStreamPlayer.new(); voice.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; voice.finished.connect(_next_voice); add_child(voice)
 	voice.stream = stream; voice.play()
 func _update_nearest_map_interaction() -> void:
 	nearest_map_interaction = {}

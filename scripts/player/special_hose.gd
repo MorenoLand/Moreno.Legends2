@@ -107,13 +107,14 @@ func _build_points() -> void:
 	points.push_front(origin)
 func _collide() -> void:
 	if points.size() < 2: return
-	var space := get_world_3d().direct_space_state; var origin: Vector3 = points[0]
+	var space := get_world_3d().direct_space_state; var origin: Vector3 = points[0]; var host: Node = player.get_parent().get_node_or_null("RunnerHost")
 	for index in range(1, count):
 		var target: Vector3 = points[index + 1]; var radius := float(segments[index]["hitRadius"]) / 256.0
 		for actor: Node in get_tree().get_nodes_in_group("hose_targets"):
 			var node := actor as Node3D
 			if node == null or not node.has_method("receive_spray") or (node.get("hit_center") if node.get("hit_center") != null else node.global_position).distance_to(target) > radius + float(node.get("spray_radius") if node.get("spray_radius") != null else 0.25): continue
 			node.receive_spray(int(data["stream"]["hit"]["hitWord"]["value"]), player.global_position); _splash(target, index); count = index; points.resize(count + 1); return
+		if host != null and is_instance_valid(host.level) and host.hit_points.spray(host.level.to_local(target), radius, int(data["stream"]["hit"]["hitWord"]["value"])): _splash(target, index); count = index; points.resize(count + 1); return
 		var query := PhysicsRayQueryParameters3D.create(origin, target, 1, [player.get_rid()]); var hit := space.intersect_ray(query)
 		if not hit.is_empty(): _splash(hit["position"], index); count = maxi(index - 1, 0); points.resize(count + 1); return
 func _splash(point: Vector3, index: int) -> void:

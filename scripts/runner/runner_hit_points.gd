@@ -7,12 +7,17 @@ const Target := preload("res://scripts/runner/runner_barriers.gd").Target
 const POOL_END := View.JOINT_POOL + 32 * View.JOINT_STRIDE
 
 var targets: Dictionary = {}
+## The bodies of the last tick for the hose: hit word address and capsule in stage space, and the hit words water has reached since.
+var capsules: Array = []
+var sprayed: Dictionary = {}
 
 
 func clear() -> void:
 	for target: Node in targets.values():
 		if is_instance_valid(target): target.queue_free()
 	targets.clear()
+	capsules.clear()
+	sprayed.clear()
 
 
 func rids() -> Array[RID]:
@@ -21,7 +26,18 @@ func rids() -> Array[RID]:
 	return result
 
 
+## Water of the Hydro Hose: the word goes to the first body the segment's sphere touches.
+func spray(point: Vector3, radius: float, word: int) -> bool:
+	for capsule: Dictionary in capsules:
+		if Geometry3D.get_closest_point_to_segment(point, capsule["start"], capsule["end"]).distance_to(point) > radius + float(capsule["radius"]): continue
+		sprayed[capsule["owner"]] = word
+		return true
+	return false
+
+
 func flush(machine: Machine) -> void:
+	for address: int in sprayed: machine.put32(address, machine.u32(address) | int(sprayed[address]))
+	sprayed.clear()
 	for target: Target in targets.values():
 		if target.damage == 0 and target.flags == 0: continue
 		var address: int = target.get_meta("hit_word"); var word := machine.u32(address)
@@ -33,8 +49,10 @@ func flush(machine: Machine) -> void:
 ## `handled` holds the hit words the actor views already write.
 func sync(level: Node3D, points: Array, handled: Dictionary) -> void:
 	var live := {}; var count := {}
+	capsules.clear()
 	for point: Dictionary in points:
 		var owner: int = point["owner"]
+		capsules.append({"owner": owner, "start": Vector3(-point["start"].x, -point["start"].y, point["start"].z) / 256.0, "end": Vector3(-point["end"].x, -point["end"].y, point["end"].z) / 256.0, "radius": float(point["radius"]) / 256.0})
 		if owner < View.JOINT_POOL or owner >= POOL_END or handled.has(owner): continue
 		count[owner] = int(count.get(owner, 0)) + 1
 		var key := "%x:%d" % [owner, count[owner]]; live[key] = true

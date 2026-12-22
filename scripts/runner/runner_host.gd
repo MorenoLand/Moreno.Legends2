@@ -98,6 +98,7 @@ var camera_state: Array = []
 var boss_view: Node3D
 var barriers := Barriers.new()
 var hit_points := HitPoints.new()
+var hose_held := false
 var player_scene: Node
 var port_classes: Array = []
 ## Lifter blocks (attach rule lift_classes). Phases: 1 pickup requested, 2 carried, 3 thrown this tick, 4 dropped this tick.
@@ -686,10 +687,20 @@ func _spawn_launcher(id: int, muzzle: Vector3, heading_world: Vector3) -> bool:
 	return true
 
 
+## The port's own Hydro Hose shows the original the same held bit (ST1E 0x800E7AA8 counts idle time only while it is clear).
+func _hold_hose(machine: Machine) -> void:
+	var hose: Node = gameplay.player.hose
+	var spraying: bool = is_instance_valid(hose) and hose.spraying
+	if spraying: machine.put16(PLAYER + 0x13C, machine.u16(PLAYER + 0x13C) | 0x40)
+	elif hose_held: machine.put16(PLAYER + 0x13C, machine.u16(PLAYER + 0x13C) & ~0x40)
+	hose_held = spraying
+
+
 func _hold_weapon() -> void:
-	if holding == 0:
-		return
 	var machine: Machine = session.machine
+	if holding == 0:
+		_hold_hose(machine)
+		return
 	if not Input.is_action_pressed("special") or scene_mode:
 		holding = 0
 		machine.put16(PLAYER + 0x10E, 0)
@@ -1105,6 +1116,9 @@ func _sync_placements() -> void:
 		return
 	for entry: Dictionary in gameplay.areas[_area_slot()].get("placement_variants", []):
 		if not entry.has("state_key"):
+			# A one-way change without a saved state (ST1E area 1: the explosion breaks the door, 0x800EABE4).
+			if str(entry.get("runtime", "")) == "fire mission explosion" and machine.u8(table + 4 + int(entry["placement"]) * 8 + 3) & 3 == int(entry["variant"]):
+				RoomVariants.apply_runtime(level, str(entry["base_node"]))
 			continue
 		var key := str(entry["state_key"])
 		var state := machine.u8(table + 4 + int(entry["placement"]) * 8 + 3) & 3
