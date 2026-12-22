@@ -143,7 +143,7 @@ func build_world(data: Dictionary) -> Array:
 						if textured:
 							batch["uvs"].append(packet_uvs[corner] / 256.0)
 					batch["indices"].append_array(PackedInt32Array([base, base + 1, base + 2]))
-	return result
+	return result.filter(func(batch: Dictionary) -> bool: return not batch["positions"].is_empty())
 
 
 ## Shows the batches of build_world under the level's transform; the mesh instances are reused from frame to frame.

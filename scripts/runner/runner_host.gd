@@ -593,6 +593,7 @@ func _tick(batch := 1) -> void:
 	if active and not scene_mode:
 		_begin_scene()
 	elif scene_mode and not active:
+		_sync_player_out()  # the scene's last step can place the player and end the scene in one frame (ST11 0x800F1264..0x800F1298)
 		_end_scene()
 	elif scene_mode:
 		_sync_player_out()

@@ -9,7 +9,7 @@ var boss: CharacterBody3D
 var walls: Array[StaticBody3D] = []
 var staged: Dictionary = {}
 static func attach(parent: Node3D, stage: String, area: int, context: Dictionary) -> void:
-	if stage != "ST11" or area != 0 or int(context.get("native_save_byte14", -1)) != 1 or parent.has_node("IcefieldEncounter"): return
+	if stage != "ST11" or area != 0 or Props.runner_owned(stage) or int(context.get("native_save_byte14", -1)) != 1 or parent.has_node("IcefieldEncounter"): return
 	var encounter: Variant = Props._read_manifest("res://assets/levels/ST11/scripted_actors.json").get("native_encounter", null)
 	var gameplay: Node = parent
 	while gameplay != null and gameplay.get_node_or_null("Player") == null: gameplay = gameplay.get_parent()
