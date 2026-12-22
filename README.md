@@ -55,7 +55,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Kimotoma Caverns | ST50 | 11 | All stages | Yes | - |
 | Sera / Master scenes | ST52 | 5 | All stages | Yes | - |
 | Calinca Tundra scenes | ST53 | 3 | All stages | Yes | - |
-| Rocket launch ending | ST54 | 3 | All stages | Yes | Ending music (XA) not verified in a full run |
+| Rocket launch ending | ST54 | 3 | All stages | Yes | - |
 | License Test Ruins | ST55 | 7 | All stages | Yes | - |
 | Master's Room | ST56 | 1 | All stages | Yes | - |
 | Game credits | ST57 | 1 | All stages | Yes | Pages not compared on screen |

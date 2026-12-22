@@ -94,11 +94,13 @@ static func _attach_spawn_actions(node: Node3D, id: String, source: Dictionary, 
 	if actions.is_empty() or owners.has(id): return
 	if str(node.get_meta("native_spawn_set", "")) != id: node.remove_meta("native_action_status")
 	node.set_meta("native_spawn_set", id); node.set_meta("native_actions", actions); owners[id] = true
+## True while the runner host follows an area change of the original code.
+static var original_area_change := false
 static func initialize_into(parent: Node3D, stage: String, area: int, native_context: Dictionary = {}, excluded_roles: Array[String] = []) -> Array[Node3D]:
 	var created: Array[Node3D] = []; var tree := Engine.get_main_loop() as SceneTree; var flags_changed := false; var state_changed := false
 	if is_instance_valid(parent):
-		# GAME0x800BA408 -> 0x800C02D0(0) on every area load clears the area-local flags 0x680-0x6DF and 0x710-0x74F before the area handlers run (runner stages that keep them: the attach rule's keep_local_flags).
-		if native_context.get("event_flags", null) is Dictionary and not (runner_owned(stage) and bool(_read_manifest("res://assets/runner/manifest.json")["stages"][stage]["attach"].get("keep_local_flags", false))):
+		# GAME0x800BA408 -> 0x800C02D0(0) on every area load clears the area-local flags 0x680-0x6DF and 0x710-0x74F before the area handlers run (runner stages that keep them: the attach rule's keep_local_flags; an area change the original code made itself has already cleared or kept them).
+		if not original_area_change and native_context.get("event_flags", null) is Dictionary and not (runner_owned(stage) and bool(_read_manifest("res://assets/runner/manifest.json")["stages"][stage]["attach"].get("keep_local_flags", false))):
 			var flags: Dictionary = (native_context["event_flags"] as Dictionary).duplicate()
 			for key in flags.keys():
 				var id := int(key)

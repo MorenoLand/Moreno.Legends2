@@ -304,6 +304,7 @@ func _adopt_start() -> void:
 
 # A stage handover reparents the host while its session is still loading; only a host that is going away joins its threads.
 func _exit_tree() -> void:
+	Props.original_area_change = false
 	if is_instance_valid(race_clock): race_clock.queue_free()
 	Playback.end(self)
 	if is_queued_for_deletion():
@@ -1463,7 +1464,9 @@ func _change_area(runner_area: int) -> void:
 	var was_loading: bool = gameplay.loading
 	area = runner_area
 	gameplay.audio.hold_music = true
+	Props.original_area_change = true
 	await gameplay.native_scene_area(runner_area, raw, raw[3])
+	Props.original_area_change = false
 	gameplay.audio.hold_music = false
 	busy = false
 	gameplay.loading = was_loading or scene_after
