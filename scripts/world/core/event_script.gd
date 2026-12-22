@@ -133,6 +133,11 @@ func _present_entry(stage: String, index: int, source_address: String, source_ac
 		if not bool(resolved.get("supported", false)):
 			if continuation and dialogue.has_method("finish_native_message"): dialogue.finish_native_message()
 			push_error("Native message %s:%02X has an unresolved native command path" % [stage, index]); active_program_stage = ""; active_program_index = -1; active_source_actor = null; active_page_commands.clear(); active_tail_commands.clear(); active_window_state.clear(); return false
+		if resolved.has("open_message"):
+			if continuation and dialogue.has_method("finish_native_message"): dialogue.finish_native_message()
+			var outer_state := active_window_state.duplicate(true)
+			if not await _present_entry(stage, int(resolved["open_message"]), "", source_actor, window) or not is_inside_tree(): return false
+			active_program_stage = stage; active_source_actor = source_actor; active_window_state = outer_state; program_index = int(resolved["resume_index"]); program_offset = int(resolved["resume_offset"]); continuation = false; continue
 		var pages: Array = resolved.get("pages", []); var has_text := false
 		for page: String in pages:
 			if not page.strip_edges().is_empty(): has_text = true; break
@@ -193,6 +198,8 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 		for command: Dictionary in commands:
 			events.append({"kind": "command", "offset": _integer(command.get("file_offset", command.get("relative_offset", order)), order), "order": order, "command": command}); order += 1
 		if commands.is_empty() and runs.is_empty():
+			# A choice may lead to an empty message ("Never mind"): the program just ends.
+			if initial_offset >= 0 and not _has_displayable_text(entry): tail_commands = current_page_commands; return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
 			if not _has_displayable_text(entry) and page_text.strip_edges().is_empty() and pages.is_empty() and current_page_commands.is_empty(): return {"supported": false}
 			var fallback_text := str(entry.get("text", "")) if _has_displayable_text(entry) else ""; page_text += fallback_text; _append_speed(page_speed_counts, fallback_text, page_speed)
 			if not page_text.strip_edges().is_empty(): pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(0); page_choices.append({}); page_commands.append(current_page_commands)
@@ -320,8 +327,15 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 				0x0C, 0x1A, 0x1B, 0x3C:
 					if opcode == 0x3C and arguments.size() != 12: return {"supported": false}
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
+				0x07:
+					visited.clear()  # waits for another window, after which a topic menu goes back to its own start
 				0x31:
 					pass
+				0x13:
+					# FB 13 (SLES 0x8004CDCC) opens the message of the chosen row in a window of its own; the program goes on once that window has closed (FB 07).
+					var opened := int(arguments[2 + int(window_state.get("choice_index", 0))]) if arguments.size() > 2 + int(window_state.get("choice_index", 0)) else 0xFF
+					if opened == 0xFF: continue
+					return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": current_page_commands, "nested_windows": nested_windows, "open_message": opened, "resume_index": message_index, "resume_offset": int(event["offset"]) + command_length}
 				_:
 					return {"supported": false}
 			if opcode in [0x0E, 0x11, 0x16, 0x28, 0x2A, 0x3F, 0x41, 0x42, 0x47] and target < 0: return {"supported": false}
@@ -329,12 +343,16 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 			if opcode == 0x0E and target == message_index: break  # a jump to itself after a wait (ST4A message 0x2D) is the original's idle loop: the program ends here and the commands before it stay
 			if opcode in [0x0E, 0x11, 0x16, 0x28, 0x2A, 0x3F, 0x41, 0x42, 0x47] and target >= 0:
 				if opcode == 0x11: visited.clear()  # a choice resumes mid-message, so "Yes" may redirect back to the message it resumed (ST4A 0x18, 0x1E: go over it again); the next choice returns before a loop can repeat
+				if _is_service_menu(stage, target): break
 				message_index = target; start_offset = -1; redirected = true; break
 		if redirected: continue
 		if not page_text.strip_edges().is_empty(): pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(0); page_choices.append({}); page_commands.append(current_page_commands)
 		elif not current_page_commands.is_empty(): tail_commands = current_page_commands
 		return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
 	return {"supported": false}
+# A save point's greeting ends in its menu (the message whose FB 13 opens window 1), which gameplay runs.
+func _is_service_menu(stage: String, index: int) -> bool:
+	return entries[stage].has(index) and entries[stage][index].get("native_commands", []).any(func(command: Dictionary) -> bool: return _native_opcode(command) == 0x13 and _native_arguments(command)[0] == 1)
 func _nested_window(stage: String, index: int, context: Dictionary) -> Dictionary:
 	var state := {"flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}; var outer := native_context; native_context = context
 	var nested := _resolve_program(stage, index, state); native_context = outer

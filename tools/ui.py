@@ -458,7 +458,7 @@ def native_item_text(code):
 	return decode_native_text(executable[start:cursor])
 def native_program_trace(data, payload_offset, payload_size, message_offset, entry_offsets):
 	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; text_mode = False; runs = []; commands = []; unresolved = []; status = "bank_end"
-	lengths.update({0x0B: 2, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
+	lengths.update({0x07: 4, 0x0B: 2, 0x13: 4, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
 	for _ in range(2048):
 		if cursor >= payload_size: break
 		value = data[payload_offset + cursor]
@@ -481,6 +481,7 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 			status = f"unresolved_opcode_0x{opcode:02X}"; unresolved.append({"opcode": f"0x{opcode:02X}", "file_offset": payload_offset + cursor, "handler": native_message_handler(opcode), "reason": "Primary message operation is not decoded"}); break
 		length = lengths[opcode]
 		if opcode in (0x10, 0x11, 0x39) and cursor + 3 <= payload_size: length += data[payload_offset + cursor + 2] * (1 if opcode == 0x11 else 2)
+		if opcode == 0x13 and cursor + 4 <= payload_size: length += data[payload_offset + cursor + 3]
 		if cursor + length > payload_size: status = f"truncated_0x{opcode:02X}"; break
 		args = data[payload_offset + cursor + 2:payload_offset + cursor + length]; command = {"opcode": f"0x{opcode:02X}", "file_offset": payload_offset + cursor, "raw_arguments_hex": args.hex(), "arguments": list(args), "native_length": length, "handler": native_message_handler(opcode), "dispatch_table": "0x8006B61C"}
 		if opcode == 0x05: text_mode = True; command.update(header=data[payload_offset + cursor:payload_offset + cursor + length].hex(), effect="open_text_run")
@@ -514,6 +515,8 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		elif opcode == 0x0B:
 			command.update(effect="text_color_reset", source="program SLES0x80048288 advances2; text renderer FB 0B handler SLES0x8004C6B8 restores context+0x21 from +0x22")
 			runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": "", "text": chr(0xE0FF), "dynamic": "text_color", "native_length": 2})
+		elif opcode == 0x07: command.update(effect="window_wait", window_id=args[0], until="free" if args[1] else "idle", source="SLES0x8004C4D8: window word 0x8009F5B0+128*n; byte +3 set waits for 0, clear waits for no state bits 0xF0 or bit 0x08000000")
+		elif opcode == 0x13: command.update(effect="choice_message_open", window_id=args[0], candidate_indices=list(args[2:]), skip_index=255, bank_pointer="message_context+0x28", source="SLES0x8004CDCC: opens the message of the chosen row in window args[0] through 0x80048474 and keeps running the program")
 		elif opcode == 0x12: command.update(effect="nested_message_open", window_id=args[0], message_index=args[1], bank_pointer="message_context+0x28", source="SLES0x8004CD68: advances4, opens bank message args[1] in window args[0] through 0x80048474 and keeps running the program")
 		elif opcode == 0x41: command.update(effect="native_byte45_redirect", selector_address="0x8009C82D", candidate_indices=list(args), skip_index=255, bank_pointer="message_context+0x28", source="SLES0x8004E950..4EA10: byte 0x8009C82D 0/1/2 selects program byte +2/+3/+4, 0xFF continues after 5 bytes")
 		elif opcode == 0x2E: command.update(effect="text_advance_x", pixels=args[0] - 256 if args[0] > 127 else args[0], source="program SLES0x800482A0 advances3; glyph renderer handler SLES0x8004E00C (table 0x8006B74C) adds the signed byte to the pen x")
@@ -585,6 +588,15 @@ def record_native_message_paths(messages):
 		message["dynamic_text_runs"] = trace["dynamic_text_runs"]
 		message["display_resolution"] = {"status": "native_primary_program", "dispatch_table": "0x8006B61C", "dispatcher": "SLES0x800490D8/0x8004932C..0x8004934C", "requires_runtime_resolution": bool(redirects or trace["dynamic_text_runs"]), "root_message_index": message["index"], "bank_pointer": "message_context+0x28", "branch_commands": redirects, "state_context": ["native_save_byte14", "event_flags", "native_save_byte16 whenFB2A is present", "native_save_byte44 whenFB3F is present", "zenny whenFB2180 is present"], "nested_prefix_substitution": False}
 	return messages
+# The topics behind "What should I do?" at a save point: every town overlay carries the same bank and opens its message 0 when FB26 set flag 0x6F9 (ST04 0x800E8580..0x800E85AC); ST17 has them in its stage bank.
+DATA_TOPICS = {"ST04": 0x800F0648, "ST08": 0x800F32B0, "ST0B": 0x800EFDA8, "ST10": 0x800F8354, "ST19": 0x800FE50C, "ST1F": 0x80101C14, "ST23": 0x800F0604, "ST24": 0x800F2DA0, "ST29": 0x800F79F4, "ST3C": 0x800FF3C0, "ST48": 0x800F9AB8}
+def data_topics_bank(source_dir):
+	copies = {}
+	for stage, address in DATA_TOPICS.items():
+		data = (source_dir / f"DAT/{stage}T.BIN").read_bytes(); offset = address - 0x800E7000 + 0x30; count = struct.unpack_from("<H", data, offset)[0] // 2 - 1; size = struct.unpack_from("<H", data, offset + count * 2)[0]; copies[stage] = (data, offset, size, count)
+	if len({data[offset:offset + size] for data, offset, size, _count in copies.values()}) != 1: raise ValueError("The save point topic banks differ")
+	data, offset, size, count = copies["ST04"]
+	return {"source": {"file": "DAT/ST04T.BIN", "runtime_message_base": f"0x{DATA_TOPICS['ST04']:08X}", "index_table_file_offset": f"0x{offset:X}", "index_count": count}, "stages": list(DATA_TOPICS), "message_calls": [], "records": [], "messages": record_native_message_paths(native_text_messages(data, offset, size, count))}
 def export_dialogue(source_dir=None, output_dir=None):
 	source_dir = Path(source_dir) if source_dir else ROOT / "build/disc-assets"; output_dir = Path(output_dir) if output_dir else DIALOGUE_OUTPUT; output_dir.mkdir(parents=True, exist_ok=True); banks = {}
 	for stage, binding in discover_native_text_banks(source_dir).items():
@@ -603,6 +615,7 @@ def export_dialogue(source_dir=None, output_dir=None):
 	for bank in banks.values(): bank["source"]["stage_bank_load_binding"] = {"confirmed": True, "type_header": "0x12", "dispatch": "SLES 0x80018050 decrements header type and indexes four-byte table 0x8006954C", "handler": "SLES 0x80019140", "destination": "0x8010C000 + header.word[0x0C]", "copy": "SLES 0x8001825C copies from header+0x30 for header.word[0x04] bytes", "consumer": "GAME 0x800BDCF8 passes 0x8010C000 to SLES 0x80048474", "verified_source_headers": "All 82 exported DAT type-0x12 bank headers have destination offset 0."}
 	for bank in banks.values(): bank["source"]["native_text_controls"] = {"dispatch_table": "0x8006B61C", "dispatcher": "SLES0x80049114/4932C..4934C", "FB24": {"handler": native_message_handler(0x24), "native_length": 2, "effect": "Existing-page advance wait"}, "FB2C": {"handler": native_message_handler(0x2C), "native_length": 3, "effect": "Player byte0 bit0x02 toggle; exact render consumer unresolved"}, "FB33": {"handler": native_message_handler(0x33), "native_length": 3, "effect": "Voice descriptor; following bytes remain ordinary glyphs"}, "FB0E": {"handler": native_message_handler(0x0E), "native_length": 3, "effect": "Same-bank index redirect"}, "FB16": {"handler": native_message_handler(0x16), "native_length": 6, "selector": "saved byte14", "arguments": ["threshold", "above index", "equal index", "below index"]}, "FB28": {"handler": native_message_handler(0x28), "native_length": 6, "arguments": ["flagID high", "flagID low", "set index", "clear index"]}, "non_FB_bytes": "Primary49278..49318 treats bytes<FB as glyphs; command argument bytes are consumed by their actual native lengths"}
 	presentation = {"viewport": [320, 240], "font_size": 12, "line_height": 16, "typing": {"native_tick_rate": 25, "default_updates_per_glyph": 2, "default_initial_counter": 0, "default_reload_counter": 1, "default_source": "SLES4852C..48530 initializes context+7=1;4BE68 initializes+4=0;49290..492BC decrements and reloads", "sound_id": 132, "sound_source": "SLES49418..49428 calls20160(0x84)", "sound_gate_mask": "0xC0010000", "sound_gate_value": "0x00010000", "silent_native_glyphs": [76], "sound_frequency": "Once per native update if at least one non-space glyph was revealed in an eligible window", "instant_source": "FB09(0) sets40000;49398..493B0 loops immediately; still one sound per update"}, "continuation_arrow": {"atlas": "../menu/status_normal_atlas.png", "tpage": 13, "clut": "0x7FD0", "frames": [[152 + index * 8, 128, 8, 8] for index in range(6)], "frame_divisors_by_scratch5": {"1": 6, "2": 3, "other": 2}, "frame_expression": "floor(scratch_tick/divisor)%6", "position_expression": ["text_x+2*width_units-13", "body_y+body_height-9"], "required_flags": "0x10", "suppressed_flags": "0x200000", "source": "SLES0x8004B7AC..4B958; native GP0 fixed8 sprite opcode74"}}
+	banks["DATA_TOPICS"] = data_topics_bank(source_dir)
 	for bank in banks.values():
 		for message in bank["messages"]: message["program_trace"] = {key: value for key, value in message["program_trace"].items() if key not in ("commands", "text_runs", "display_text_runs", "dynamic_text_runs", "display_text", "display_ready")}
 	for stage, bank in banks.items(): write_output(output_dir / f"{stage}.json", json.dumps(bank, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

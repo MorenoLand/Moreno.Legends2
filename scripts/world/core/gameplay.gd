@@ -96,9 +96,7 @@ var voice_hold := false
 var voice_queue: Array = []
 var voice_loading := false
 var voice_request := 0
-var data_tip_index := 0
 var data_talk_camera: Node3D
-const DATA_TIPS := ["Pass license exams to raise the challenge and qualify for better rewards.", "Town stores carry useful items and parts Roll may be able to develop.", "Inspect objects nearby; they can hide items or clues.", "In water, buoyancy lets you jump higher and lift heavier objects.", "Your relationships with the people you meet can affect what happens."]
 var native_context: Dictionary = {"native_save_byte14": 0, "native_save_byte16": 0, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}}
 func _enter_tree() -> void:
 	if Engine.is_editor_hint():
@@ -1115,13 +1113,20 @@ func _run_data_menu(npc: Node3D, stage: String, bank: String, message_call: Stri
 			for shot: Node in player.shots.values(): shot.refill_energy()
 			await event_script.play_bound_message(stage, bank, recharge_index, message_call, npc); return false
 		if selected == 1:
-			await _present_data_text(stage, DATA_TIPS[posmod(data_tip_index, DATA_TIPS.size())]); data_tip_index += 1
+			await _run_data_topics(npc, stage, recharge_index + 2)
 			if not is_inside_tree(): return true
 			continue
 		return selected >= 4
 	return false
-func _present_data_text(stage: String, text: String) -> void:
-	await dialogue_box.present_message(stage, {"index": -1, "text": text})
+# "What should I do?" plays the menu's own message: a hint for the place, a topic menu (ST40, ST4C, ST56), or FB 26 06F9, which opens the shared topic bank (ST17: message actor +0xE of its stage bank).
+func _run_data_topics(npc: Node3D, stage: String, index: int) -> void:
+	var messages: Dictionary = event_script.get("entries")[stage]
+	if not messages.has(index): return
+	if not messages[index]["native_commands"].any(func(command: Dictionary) -> bool: return str(command["opcode"]) == "0x26" and str(command["raw_arguments_hex"]) == "06f9"):
+		await event_script.play_message(stage, index, "", npc); return
+	if not await event_script.prepare_stage_async("DATA_TOPICS"): return
+	var shared: bool = stage in event_script.get("banks")["DATA_TOPICS"]["stages"]; var private: Array = npc.get_meta("native_actor_source", {}).get("native_private_raw", [0, 0, 0, 0])
+	if shared or int(private[2]) != 0: await event_script.play_message("DATA_TOPICS" if shared else stage, 0 if shared else int(private[2]), "", npc)
 func _update_nearest_door() -> void:
 	nearest_door = {}
 	if loading or areas.is_empty(): return
