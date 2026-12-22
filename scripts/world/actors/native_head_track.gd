@@ -34,7 +34,8 @@ func step(track: bool, aside: bool = false) -> void:
 	if head == null or not is_instance_valid(player): return
 	if track:
 		var bearing := Facing._heading(actor.global_position, player.global_position) - (0x180 if aside else 0)
-		var yaw_error := ((roundi(-actor.global_rotation.y * 4096.0 / TAU) + yaw - bearing + 2048) & 4095) - 2048
+		var yaw_error := ((roundi(-actor.global_rotation.y * 4096.0 / TAU) + yaw) & 4095) - (bearing & 4095)
+		if absi(yaw_error) > 2048: yaw_error -= 4096 * signi(yaw_error)  # both ends of the half turn keep their sign (ST08T 0x800E9540..0x800E9564)
 		if yaw_error < -32: yaw = mini(yaw + 64, 0x300)
 		elif yaw_error > 32: yaw = maxi(yaw - 64, -0x300)
 		var pitch_error := pitch + (roundi((player.global_position.y - actor.global_position.y) * 256.0) >> 1) - (0xc0 if aside else 0)
