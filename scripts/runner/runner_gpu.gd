@@ -132,7 +132,8 @@ static func pictures(machine) -> Array:
 static func _rectangle(machine, address: int, mode: int) -> Dictionary:
 	var command: int = machine.u8(address + 7)
 	var origin := Vector2(machine.s16(address + 8), machine.s16(address + 10))
-	var extent := Vector2(machine.u16(address + 16), machine.u16(address + 18))
+	var side: int = [0, 1, 8, 16][(command >> 3) & 3]
+	var extent := Vector2(side, side) if side > 0 else Vector2(machine.u16(address + 16), machine.u16(address + 18))
 	var corner := Vector2(machine.u8(address + 12), machine.u8(address + 13))
 	var color := Color8(machine.u8(address + 4), machine.u8(address + 5), machine.u8(address + 6))
 	var vertices: Array[Vector2] = [origin, origin + Vector2(extent.x, 0), origin + Vector2(0, extent.y), origin + extent]
@@ -152,7 +153,7 @@ static func backdrop(machine) -> Dictionary:
 		if command == 0xE1:
 			mode = machine.u16(address + 4) & 0x1FF
 			result[address] = {}
-		elif command & 0xFC == 0x64:
+		elif command & 0xE4 == 0x64:
 			result[address] = _rectangle(machine, address, mode)
 		else:
 			result[address] = _decode(machine, address)

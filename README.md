@@ -47,7 +47,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Mother Zone | ST43, ST44, ST45, ST4C, ST58, ST5C | 27 | All stages | Yes | - |
 | Nino Island / Flutter scenes | ST46 | 3 | All stages | Yes | - |
 | Saul Kada Desert | ST48 | 2 | All stages | Yes | - |
-| Flutter / Dropship scenes | ST49 | 4 | All stages | Yes | The scene is played by the port |
+| Flutter / Dropship scenes | ST49 | 4 | All stages | Yes | - |
 | Tutorial | ST4A | 7 | All stages | Yes | - |
 | Guild Ruins | ST4D | 9 | All stages | Yes | - |
 | Pokte Caverns | ST4E, ST51 | 13 | All stages | Yes | - |

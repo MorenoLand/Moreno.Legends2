@@ -41,7 +41,7 @@ func configure(path: String, depth := 0) -> void:
 static func widen(packets: Array, aspect: float) -> Array:
 	var rows := {}
 	for packet: Dictionary in packets:
-		if packet["cmd"] & 0xFC == 0x64: rows.get_or_add(packet["vertices"][0].y, []).append(packet)
+		if packet["cmd"] & 0xE4 == 0x64: rows.get_or_add(packet["vertices"][0].y, []).append(packet)
 	var result := packets.duplicate()
 	for row: Array in rows.values():
 		var width: float = row[0]["vertices"][3].x - row[0]["vertices"][0].x
