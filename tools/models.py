@@ -2079,6 +2079,7 @@ def runner_attach_rule(name):
 	def walk(value):
 		if isinstance(value, dict):
 			for key, item in value.items():
+				if key == "unported_native_script_paths": continue  # the port spawns nothing for these: the original keeps them
 				if key == "actor_class" and isinstance(item, int): classes.add(item)
 				else: walk(item)
 		elif isinstance(value, list):
