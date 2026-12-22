@@ -11,6 +11,7 @@ const Barriers := preload("res://scripts/runner/runner_barriers.gd")
 const HitPoints := preload("res://scripts/runner/runner_hit_points.gd")
 const RoomVariants := preload("res://scripts/world/flutter/room_variants.gd")
 const NativeFloor := preload("res://scripts/world/core/native_floor.gd")
+const NativeMaterial := preload("res://scripts/world/rendering/native_material.gd")
 const PlayerScene := preload("res://scripts/runner/runner_player_scene.gd")
 const DIRECTORY := "res://assets/runner/"
 const PLAYER := 0x8008C0A0
@@ -104,6 +105,7 @@ var flags_shadow := PackedByteArray()
 var counter_shadow := {}
 var diary_shadow: Array = []
 var placement_states := {}
+var stream_states := {}
 var scene_mode := false
 var scene_camera: Camera3D
 var camera_state: Array = []
@@ -1258,6 +1260,14 @@ func _sync_placements() -> void:
 		gameplay.native_context[key] = state
 		if RoomVariants.set_state(level, str(entry["base_node"]), state):
 			NativeFloor.replace_placement(level, Props._read_manifest("res://assets/levels/%s/manifest.json" % stage)["native_floor_collision"], area, int(entry["placement"]), gameplay.native_context)
+	# SLES 0x80038EF4 sets bit 4 of a placement: its shut door makes way for the leaves the original code swings.
+	for rule: Dictionary in gameplay.areas[_area_slot()].get("placement_streams", []):
+		var place := int(rule["placement"]); var key := "%d:%d" % [area, place]
+		var open := machine.u8(table + 4 + place * 8 + 3) & 4 != 0
+		if stream_states.get(key, open) != open:
+			for mesh: Node in level.find_children("placement_%03d_*" % place, "MeshInstance3D", true, false):
+				NativeMaterial.set_stream_open(mesh.get_parent(), str(mesh.name), open)
+		stream_states[key] = open
 
 func _area_slot() -> int:
 	for slot in gameplay.areas.size():
@@ -1281,7 +1291,7 @@ func _sync_actors() -> void:
 				machine.put8(actor, machine.u8(actor) & 0xFE)
 			continue
 		var index := _model_index(actor)
-		if index < 0 or DOORS.has(machine.u32(bank_address(index >= SUB_KEY) + 4 + (index & SUB_KEY - 1) * 16) & 0xFFFF):
+		if index < 0 or not in_scene and DOORS.has(machine.u32(bank_address(index >= SUB_KEY) + 4 + (index & SUB_KEY - 1) * 16) & 0xFFFF):  # the port swings its own doors; a scene swings the original ones
 			continue
 		live[actor] = true
 		var view = views.get(actor)

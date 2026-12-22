@@ -440,7 +440,7 @@ def export_scene_audio(cue, source_dir, output_dir):
 	import audio
 	source_dir = Path(source_dir); output_dir = Path(output_dir); output_dir.mkdir(parents=True, exist_ok=True); overlay = (source_dir / "ST0BT.BIN").read_bytes(); descriptor = overlay[48 + 0x800EEF28 - 0x800E7000:48 + 0x800EEF28 - 0x800E7000 + 8]; entry = {"id": 99, "archive": "XA/PAL_37.XA", "sector_start": descriptor[1] * 65536 + struct.unpack_from("<H", descriptor, 2)[0], "sector_end": descriptor[5] * 65536 + struct.unpack_from("<H", descriptor, 6)[0], "channel": descriptor[4] & 31, "descriptor_ram": "0x800EEF28", "descriptor_bytes": descriptor.hex()}; path, start, frames = audio.cue_layout(Path(cue)); reader = audio.Mode2Track(path, start, frames)
 	try:
-		extent, _ = audio.archive_record(reader, entry["archive"]); result = audio.export_entry(reader, extent, entry, output_dir); manifest_path = output_dir / "manifest.json"; manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}; manifest.update(result); write_output(manifest_path, json.dumps(manifest, indent=2) + "\n", encoding="utf-8"); return result
+		extent, _ = audio.archive_record(reader, entry["archive"]); result = audio.export_entry(reader, extent, entry, output_dir); write_output(output_dir / "manifest.json", json.dumps({"entries": [result]}, indent=2) + "\n", encoding="utf-8"); return result
 	finally: reader.stream.close()
 def scenes_export_callbacks(stage, scene_id, output_dir):
 	if (stage, scene_id) != ("ST0A", 0x4D): raise ValueError(f"Native scene callback binding is unbound: {stage}:{scene_id:02X}")

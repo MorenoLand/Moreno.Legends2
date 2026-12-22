@@ -197,8 +197,10 @@ func run() -> bool:
 	if callbacks.has("xa") and not initial.has("init_ops"):
 		var audio_path := directory.path_join("audio/manifest.json")
 		if not FileAccess.file_exists(audio_path): _restore(); return false
-		var audio: Variant = JSON.parse_string(FileAccess.get_file_as_string(audio_path))
-		if not audio is Dictionary or int(audio.get("id", -1)) != int(callbacks["xa"]["descriptor_index"]): _restore(); return false
+		var audio_manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(audio_path)); var audio := {}
+		for entry: Dictionary in audio_manifest.get("entries", []) if audio_manifest is Dictionary else []:
+			if int(entry["id"]) == int(callbacks["xa"]["descriptor_index"]): audio = entry
+		if audio.is_empty(): _restore(); return false
 		if not await AssetStore.ensure_voice(audio): _restore(); return false
 		var stream: AudioStream = await host.audio._load_stream(str(audio["file"]))
 		if stream != null: xa = AudioStreamPlayer.new(); xa.stream = stream; xa.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; add_child(xa); xa.play(); xa_id = int(callbacks["xa"]["descriptor_index"]); xa_started = 0
