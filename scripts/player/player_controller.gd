@@ -729,7 +729,7 @@ func _fall_step() -> int:
 	var step := 16 * (base if gravity_modifier == 0 else (base * (16 + gravity_modifier)) >> 4)
 	return mini(step, maxi(0x140 - jump_velocity, 0)) if underwater else step
 func _show_hazards() -> void:
-	if hazard_visual == null: hazard_visual = preload("res://scripts/player/hazard_visual.gd").new(); hazard_visual.name = "HazardVisual"; add_child(hazard_visual); hazard_visual.configure(self, hazards)
+	if hazard_visual == null: hazard_visual = preload("res://scripts/player/hazard_visual.gd").new(); hazard_visual.name = "HazardVisual"; add_child(hazard_visual); hazard_visual.configure(self, hazards); var bubbles := preload("res://scripts/player/water_bubbles.gd").new(); bubbles.name = "WaterBubbles"; add_child(bubbles); bubbles.configure(self)
 	while hazard_visual.ticks < hazards.ticks: hazard_visual.tick()
 func body_skeleton() -> Skeleton3D: return upper_modifier.get_parent() as Skeleton3D if upper_modifier != null else null
 func set_body_tint(tint: Vector3) -> void:

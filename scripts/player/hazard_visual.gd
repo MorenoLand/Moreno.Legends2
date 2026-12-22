@@ -9,6 +9,8 @@ var data: Dictionary = {}
 var ages := [0, 0]
 var jam_level := 0
 var arcs := 0
+var arc_slots := 0
+var shapes: MeshInstance3D
 var tint := Vector3(NEUTRAL, NEUTRAL, NEUTRAL)
 var ticks := 0
 var sprites: Array[MeshInstance3D] = []
@@ -19,6 +21,7 @@ func configure(owner_player: Node, state: RefCounted) -> void:
 	data = manifest.get("status", {}) if manifest is Dictionary else {}
 	if data.is_empty(): return
 	var quad := QuadMesh.new(); quad.size = Vector2.ONE * float(data["half_size_raw"]) * 2.0 / 256.0
+	shapes = preload("res://scripts/player/status_shapes.gd").new(); add_child(shapes); shapes.configure("res://assets/effects/" + str(data["arc"]))
 	for kind in 2:
 		var material := ShaderMaterial.new(); material.shader = preload("res://shaders/status_sprite.gdshader")
 		material.set_shader_parameter("strip", load("res://assets/effects/" + str(data["cold" if kind == hazards.COLD else "fire"]))); material.set_shader_parameter("shade", (40.0 if kind == hazards.COLD else 56.0) / NEUTRAL); materials.append(material)
@@ -37,15 +40,18 @@ func tick() -> void:
 			if on and ticks % 24 == 0: player.special_sound_requested.emit(0x144)
 			color = Vector3(126 - 2 * level, 126 - 2 * level, 131 + 4 * level) if kind == hazards.COLD else Vector3(135 + 8 * level, 120 - 8 * level, 120 - 8 * level)
 	jam_level = mini(jam_level + 1, 16) if hazards.jammed() else maxi(jam_level - 1, 0)
-	arcs = 0
-	if hazards.active(hazards.SHOCK):
-		for arc in 8: arcs += int(randi() & 3 == 0)
+	var shocked: bool = hazards.active(hazards.SHOCK); var lit: Array[int] = []
+	arc_slots = 8 if shocked else maxi(arc_slots - 2, 0)
+	for arc in arc_slots:
+		if randi() & 3 == 0: lit.append(arc)
+	arcs = lit.size() if shocked else 0
 	# GAME 0x800D6444, 0x800D7750: the jam's yellow gives way to fire and cold, the shock's flash to all three; four lit arcs flash and sound, three glow.
 	if color == Vector3(NEUTRAL, NEUTRAL, NEUTRAL):
 		if jam_level > 0: color = Vector3(120 + 8 * jam_level, 120 + 8 * jam_level, 136 - 8 * jam_level)
 		elif arcs >= 4: color = Vector3(255, 192, 0); player.special_sound_requested.emit(0x143)
 		elif arcs == 3: color = Vector3(192, 160, 0)
 	if color != tint: tint = color; player.set_body_tint(tint / NEUTRAL)
+	if shapes != null: shapes.draw(player.body_skeleton() if player.player_model.is_visible_in_tree() else null, lit, arcs >= 4, hazards.jammed(), ticks)
 func _process(_delta: float) -> void:
 	if sprites.is_empty(): return
 	var skeleton: Skeleton3D = player.body_skeleton()
