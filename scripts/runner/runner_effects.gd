@@ -99,7 +99,7 @@ func build_world(data: Dictionary) -> Array:
 	var depths: Dictionary = data["depths"]
 	var result := []
 	for entry: Dictionary in data["world"]:
-		var fallback := -1.0
+		var fallback: float = entry.get("depth", -1.0)
 		if entry.has("position"):
 			fallback = (rows[2] as Vector3).dot(entry["position"]) + translation.z
 		for packet: Dictionary in entry["packets"]:

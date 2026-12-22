@@ -171,6 +171,26 @@ func begin_frame() -> void:
 	machine.put32(0x1F800048, 0x8007D120 + (parity << 14))
 	machine.put32(0x1F800050, 0x801F2800 + parity * 0x6000)
 	machine.put32(0x1F80004C, machine.u32(0x80068088 + parity * 4 + machine.u8(0x1F80000B) * 8))
+	direct_start = machine.u32(PRIMITIVE_CURSOR)
+	direct_end = direct_start
+
+
+## The part of the primitive buffer the update code of the last frame filled itself (actors such as class 0x0E of ST11 write their packets without an effect record).
+## A slot of the ordering table is a quarter of the view depth. Whole-screen effects use the first slots, so those packets stay on the canvas.
+const DIRECT_SLOT := 0x10
+var direct_start := 0
+var direct_end := 0
+
+
+## Drops the packets a handler writes itself because the port draws that effect; the rest of the handler still runs.
+func leave_out(address: int) -> void:
+	if not machine.fn.has(address):
+		return
+	var original: Callable = machine.fn[address]
+	machine.fn[address] = func() -> void:
+		var cursor := machine.u32(PRIMITIVE_CURSOR)
+		original.call()
+		machine.put32(PRIMITIVE_CURSOR, cursor)
 
 
 ## One original gameplay frame: the game state function (stage hook, update pass, area and stage requests), then the main loop's pool sweep (SLES 0x8003EC04 clears the pool bits that actor and object frees only queue; without it every spawn keeps its slot and the 24 actor slots run out).
@@ -180,6 +200,7 @@ func frame() -> void:
 	hle.tick()
 	machine.call_function(0x8001D858)
 	machine.call_function(0x800AEB30, GAME_BLOCK)
+	direct_end = machine.u32(PRIMITIVE_CURSOR)
 	machine.call_function(0x8003EC04)
 	_serve_reads()
 	frame_count += 1
@@ -236,9 +257,16 @@ func prepare_camera() -> void:
 
 ## The frame's effect records drawn one at a time (the list pass 0x8003A2D4 over the 20 byte records of dropped items and their shadows, which GAME 0x800B0314 runs before the primitive pass 0x800390EC), so that each record's GPU packets stay tied to its world position: {"world": [{position (game units; absent for the prebuilt quads), packets}], "depths" (screen position to projection depth of the frame), "screen": packets of the records that hold screen coordinates, "camera": {rows, translation, projection, centre}}. The renderer is single record by moving the record to the start of its buffer and ending the list after it.
 func render_world() -> Dictionary:
-	prepare_camera()
 	var world := []
 	var screen := []
+	var slots := Gpu.slots(machine, direct_start, direct_end) if direct_end > direct_start else {}
+	for packet: Dictionary in Gpu.span(machine, direct_start, direct_end, {}):
+		var slot: int = slots.get(packet["address"], 0)
+		if slot >= DIRECT_SLOT:
+			world.append({"depth": slot * 4.0, "packets": [packet]})
+		else:
+			screen.append(packet)
+	prepare_camera()
 	if machine.u8(0x1F80000A) == 0:
 		var state := {}
 		var cursor := machine.u32(PRIMITIVE_CURSOR)

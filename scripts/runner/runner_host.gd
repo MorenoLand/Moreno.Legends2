@@ -282,6 +282,7 @@ func _loaded(opened := true) -> void:
 	port_classes = manifest["attach"]["port_classes"]
 	lift_classes = manifest["attach"].get("lift_classes", [])
 	barriers.load_stage(stage)
+	_leave_out_port_effects()
 	for scene in manifest["attach"]["port_scenes"] + MENU_SCENES:
 		session.hle.bridge.blocked_scenes[int(scene)] = true
 	var flags: Dictionary = gameplay.native_context.get("event_flags", {})
@@ -1381,6 +1382,20 @@ func _fade_xa(speed: int) -> void:
 func _close_window(window: int) -> void:
 	if is_instance_valid(race_clock) and window in [race_clock_window, -1]: race_clock.queue_free()
 	closing.append(window)
+
+## The snow and the tiled mist are drawn by the port's weather (assets/weather/manifest.json names their handlers) and the barrier shimmer by runner_barriers.gd.
+func _leave_out_port_effects() -> void:
+	var handlers := {barriers.DRAW.get(stage, 0): true}
+	var weather: Dictionary = gameplay.weather.manifest
+	var bound: Dictionary = weather.get("stages", {}).get(stage, {})
+	for records: Array in bound.get("areas", {}).values():
+		for record: Dictionary in records:
+			handlers[str(record["profile"]["update"]).hex_to_int()] = true
+	for records: Array in bound.get("fields", {}).values():
+		for record: Dictionary in records:
+			handlers[str(weather["profiles"][record["profile_id"]]["source"]["renderer"]).hex_to_int()] = true
+	for address: int in handlers:
+		session.leave_out(address)
 
 ## Gives a conversation of the original code the port's talk camera, which the camera command (FB 15) and the player's visibility command (FB 2C) of its messages drive.
 func _sync_talk_camera(machine: Machine) -> void:

@@ -7,6 +7,8 @@ const POOL := 0x80098B08
 const STRIDE := 0xCC
 const COUNT := 128
 const CLASS := 0x28
+## The barrier's own draw handler per stage, which the port's shimmer replaces.
+const DRAW := {"ST11": 0x800EFD00, "ST1D": 0x800F792C}
 const PILLAR := 0x20
 const HIT_WORD := 0xBC
 const HIT_FLAGS := 0x00FFF000

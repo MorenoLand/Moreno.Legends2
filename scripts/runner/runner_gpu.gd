@@ -67,9 +67,25 @@ static func span(machine, from: int, to: int, state: Dictionary) -> Array:
 			if packet["textured"]:
 				state["abr"] = (int(packet["tpage"]) >> 5) & 3
 			packet["abr"] = state.get("abr", 0)
+			packet["address"] = address
 			if _fits(packet["vertices"]):
 				result.append(packet)
 		address += (words + 1) * 4
+	return result
+
+
+## The ordering table slot of every packet between two addresses of the primitive buffer. The table still holds older chains behind them, so a chain is followed only while it stays in the range.
+static func slots(machine, from: int, to: int) -> Dictionary:
+	var start: int = machine.u32(TABLE_POINTER) & 0x9FFFFF
+	var first := from & 0xFFFFFF
+	var last := to & 0xFFFFFF
+	var heads: PackedInt32Array = machine.ram.slice(start, start + ENTRIES * 4).to_int32_array()
+	var result := {}
+	for index in ENTRIES:
+		var next: int = heads[index] & 0xFFFFFF
+		while next >= first and next < last and not result.has(next | 0x80000000):
+			result[next | 0x80000000] = index
+			next = machine.u32(next | 0x80000000) & 0xFFFFFF
 	return result
 
 
