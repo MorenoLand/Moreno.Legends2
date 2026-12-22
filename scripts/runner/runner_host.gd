@@ -77,6 +77,9 @@ const BANK_POINTER := 0x1F800074
 const PLACEMENTS := 0x1F80008C
 const SHAKE := 0x800750E8
 const EFFECT_MESH_SKEW := 0x24
+## The armor's level (byte per armor at SUBSCN 0x801E24F4): the player's hit box carries it (GAME 0x800C48C0) and SLES 0x800434A4 compares it with the level of the body that touches him.
+const ARMOR_LEVEL := 0x1AB
+const ARMOR_LEVELS := [0, 2, 1, 3, 2, 5, 0, 7]
 const HIT_FIRST := 0x1D4
 const HIT_SECOND := 0x1E4
 const HIT_SOURCE := 0x1DC
@@ -1025,6 +1028,7 @@ func _sync_player_in() -> void:
 	machine.put16(PLAYER + LIFE, pickup_life)
 	machine.put16(PLAYER + LIFE + 2, gameplay.player.max_health)
 	machine.put32(ZENNY, pickup_zenny)
+	machine.put8(PLAYER + ARMOR_LEVEL, ARMOR_LEVELS[clampi(gameplay.player.worn("armor"), 0, 7)])
 	var local := level.to_local(gameplay.player.global_position)
 	machine.put32(PLAYER + 0x10, roundi(-local.x * 256.0 * 65536.0))
 	machine.put32(PLAYER + 0x14, roundi(-local.y * 256.0 * 65536.0))

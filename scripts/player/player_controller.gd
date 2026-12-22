@@ -1285,6 +1285,7 @@ func _update_hurt(delta: float) -> void:
 		hurt_ticks = 0.0
 		_play_hurt_clip()
 		special_sound_requested.emit(0x98 if hurt_hard else 0x99)
+		var ring := preload("res://scripts/player/ground_effect.gd").new() as Node3D; ring.large = true; get_parent().add_child(ring); var middle := _joint_position(8); ring.global_position = Vector3(middle.x, global_position.y, middle.z)
 		if hurt_hard and worn("helmet") == 0: _lose_health(int(weapon_stats.data["body_parts"]["helmetless_landing_damage"]))
 	elif hurt_phase == "launch":
 		# Substate 1 runs the launch again, restarting the throw clip at pose 6 (0x800CE4F8 passes 6 when the substate is not 0).
@@ -1302,6 +1303,8 @@ func _update_hurt(delta: float) -> void:
 	elif hurt_phase == "recover":
 		# Substate 4 (0x800C8D90): the slide slows by 0x40 per tick and the state ends when it stops.
 		hurt_push = hurt_push.move_toward(Vector3.ZERO, 64.0 * TICK_HZ * TICK_HZ / 4096.0 * delta)
+		## Off ice the slide throws the brake sparks (0x800C8FE8).
+		if not hurt_push.is_zero_approx() and ice_slip_ticks <= 0 and int(hurt_ticks) != int(hurt_ticks - delta * TICK_HZ) and int(hurt_ticks) & 1 == 0: _foot_spark(11 if int(hurt_ticks) & 3 == 0 else 14)
 		if hurt_push.is_zero_approx():
 			hurt_push = Vector3.ZERO
 			if health < 0:
@@ -1441,8 +1444,13 @@ func _skate_trail(braking: bool) -> void:
 	if skeleton == null or skate_trail_tick & 1: return
 	if underwater:
 		if has_node("WaterBubbles") and (not braking or skate_speed < -0x140): get_node("WaterBubbles").jet(skeleton, skate_yaw)
-	elif braking and weapon_stats.data.has("skate_spark"):
-		var spark: Dictionary = weapon_stats.data["skate_spark"]; var effect := Node3D.new(); effect.set_script(preload("res://scripts/world/combat/native_effect.gd")); get_parent().add_child(effect); effect.global_position = skeleton.global_transform * skeleton.get_bone_global_pose(11 if skate_trail_tick == 0 else 14).origin; effect.play(spark["variants"][0], 1.0, spark["pages"])
+	elif braking: _foot_spark(11 if skate_trail_tick == 0 else 14)
+func _joint_position(joint: int) -> Vector3:
+	var skeleton := body_skeleton()
+	return global_position if skeleton == null else skeleton.global_transform * skeleton.get_bone_global_pose(joint).origin
+func _foot_spark(joint: int) -> void:
+	if not weapon_stats.data.has("skate_spark"): return
+	var spark: Dictionary = weapon_stats.data["skate_spark"]; var effect := Node3D.new(); effect.set_script(preload("res://scripts/world/combat/native_effect.gd")); get_parent().add_child(effect); effect.global_position = _joint_position(joint); effect.play(spark["variants"][0], 1.0, spark["pages"])
 func _skate_tick() -> void:
 	var walk := Input.is_action_pressed("slow_walk")
 	if skate_sub < 2 and not walk: _end_skate(); return

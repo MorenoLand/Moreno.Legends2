@@ -1,6 +1,8 @@
 extends MeshInstance3D
 static var data: Dictionary
 static var ring_material: StandardMaterial3D
+## GAME 0x800CC8E0 argument 1 (knockdown landings): 0x60 larger and six ticks longer than the takeoff ring.
+var large := false
 var tick := 1
 var spin := 0
 var accumulator := 0.0
@@ -14,10 +16,11 @@ func _physics_process(delta: float) -> void:
 	accumulator += delta * 25.0
 	if accumulator < 1.0: return
 	while accumulator >= 1.0: accumulator -= 1.0; tick += 1; spin += 1
-	if tick >= int(data["lifeTicks"]["value"]): queue_free(); return
+	if tick >= _life(): queue_free(); return
 	_draw()
+func _life() -> int: return int(data["lifeTicks"]["value"]) + (6 if large else 0)
 func _draw() -> void:
-	var life := int(data["lifeTicks"]["value"]); var size := int(data["sizeRaw"]["value"]) * tick / life; var shade := float(8 * (life - tick)) / 128.0; var geometry: Dictionary = data["ringGeometry"]; var uv: Array = data["textureSource"]["uv"]
+	var life := _life(); var size := (int(data["sizeRaw"]["value"]) + (0x60 if large else 0)) * tick / life; var shade := float(8 * (life - tick)) / 128.0; var geometry: Dictionary = data["ringGeometry"]; var uv: Array = data["textureSource"]["uv"]
 	var step := int(geometry["angleStep"]); var stride := float(geometry["uStride"]) / float(uv[2]); var span := float(geometry["uSpan"]) / float(uv[2]); var inner_v := float(int(uv[3]) - 1) / float(uv[3]); var rings: Array = data["rings"]
 	var radii := [[size, (3 * size) >> 2], [(3 * size) >> 2, size >> 1]]; var immediate := mesh as ImmediateMesh; immediate.clear_surfaces(); immediate.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for index in 2:
