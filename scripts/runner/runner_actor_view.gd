@@ -320,15 +320,16 @@ func receive_hit(damage: int, hit_flags: int, _direction: Vector3 = Vector3.ZERO
 func flush_hits() -> void:
 	if queued_damage == 0 and queued_flags == 0:
 		return
-	var target := address + (EFFECT_HIT_WORD if passive else HIT_WORD)
-	if not passive: target = _hit_target(target)
+	var target := hit_target()
 	var word := machine.u32(target)
 	machine.put32(target, ((word | queued_flags) & 0xFFFFF000) | mini((word & 0xFFF) + queued_damage, 0xFFF))
 	queued_damage = 0
 	queued_flags = 0
 
 
-func _hit_target(target: int) -> int:
+func hit_target() -> int:
+	if passive: return address + EFFECT_HIT_WORD
+	var target := address + HIT_WORD
 	# Actors that allocate a separate record (ST3C boss class 0x73, init 0x800EF7D0) keep a pointer to an entry of the joint pool (SLES 0x8003EDEC, +0x20) in the +0x14C slot; their code reads the hit word at the record's start.
 	var inline_record := machine.u32(address + HIT_WORD)
 	if inline_record >= JOINT_POOL + 0x20 and inline_record < JOINT_POOL + 32 * JOINT_STRIDE and (inline_record - JOINT_POOL - 0x20) % JOINT_STRIDE == 0:

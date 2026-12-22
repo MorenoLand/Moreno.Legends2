@@ -75,14 +75,17 @@ const FIGHTS := {
 	"ST44": {"group": [118, 3]},
 	"ST45": {},
 }
-# Defended objects by stage and class: the flag that ends the battle and the award for full health.
+# Defended objects by stage and class: the flag that ends the battle, the award for full health and the one for an unhurt player.
 const DEFENDED := {
 	"ST16:45": [0x27, "83077"],
 	"ST15:45": [0x28, "83078"],
 	"ST17:45": [0x29, "83079"],
 	"ST18:45": [0x2A, "83080"],
 	"ST18:94": [0x2E, "83085"],
+	"ST0E:78": [0x5A2, "83106", "83107"],
 }
+# The Gemeinschaft battle: two ST0E halves around ST53 scene 0x61, won when ST53 scene 0x62 sets 0x5A2.
+const TRAIN_STAGES := ["ST0E", "ST53"]
 # The four Mother Zone bosses in room order; one run spans the stage changes, so it is static (every stage builds a new gameplay scene).
 const GAUNTLET := ["ST43", "ST58", "ST44", "ST45"]
 const GAUNTLET_IDS := {"minimal": "83114", "damageless": "83115"}
@@ -92,10 +95,11 @@ var awarded: Dictionary = {}
 var elapsed := 0.0
 var fight: Dictionary = {}
 var gauge_bound := false
-var guard: Dictionary = {}
+static var guard: Dictionary = {}
 var gauge_actor: Variant
 func configure(gameplay: Node3D) -> void:
 	host = gameplay
+	if not (_stage() in TRAIN_STAGES and _flag(0x5A1)): guard = {}
 	host.dialogue_box.message_started.connect(_message_started)
 	host.stage_transition_requested.connect(_stage_requested)
 func _process(delta: float) -> void:
@@ -138,12 +142,16 @@ func _track_guard() -> void:
 	var runner: Node = host.get_node_or_null("RunnerHost"); var state: Array = runner.defended if runner != null else []; var stage := _stage()
 	if not state.is_empty():
 		var key := "%s:%d" % [stage, int(state[0])]
-		if DEFENDED.has(key) and guard.get("key", "") != key and not _flag(int(DEFENDED[key][0])): guard = {"key": key, "stage": stage, "full": true}
+		if DEFENDED.has(key) and guard.get("key", "") != key and not _flag(int(DEFENDED[key][0])): guard = {"key": key, "stage": stage, "full": true, "health": host.player.health, "damageless": true, "minimal": true}
 		if guard.get("key", "") == key and int(state[1]) < int(state[2]): guard["full"] = false
 	if guard.is_empty(): return
-	if guard["stage"] != stage: guard = {}; return
+	if (guard["stage"] != stage and not (guard["stage"] == "ST0E" and stage in TRAIN_STAGES)) or host.player.health < 0: guard = {}; return
+	_check_run(guard, {})
 	if not _flag(int(DEFENDED[guard["key"]][0])): return
-	if guard["full"] and int(host.native_context.get("native_save_byte16", 0)) >= LICENSE_S: _award(str(DEFENDED[guard["key"]][1]))
+	var won: Array = DEFENDED[guard["key"]]
+	if int(host.native_context.get("native_save_byte16", 0)) >= LICENSE_S:
+		if guard["full"]: _award(str(won[1]))
+		if won.size() > 2 and guard["damageless"]: _award(str(won[2]))
 	guard = {}
 func _check_run(run: Dictionary, rule: Dictionary) -> void:
 	var player: Node = host.player

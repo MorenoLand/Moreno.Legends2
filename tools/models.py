@@ -2441,18 +2441,31 @@ def runner_substage_bank(name, data=False):
 			loads[str(file_id)] = {"address": address, "size": len(blob), "file": f"{name}.bank_{file_id:02x}.bin", "models_directory": pack_name[:-4] + "_00000", "bank": bank, "vram": f"{name}.bank_{file_id:02x}.vram.bin"}; (result.setdefault("bank_loads_data", {}).__setitem__(file_id, blob) if data else None)
 		result["bank_loads"] = loads
 	return result
-RUNNER_AREA_BANKS = {"ST13": {1: "ST1301.BIN"}}  # areas whose sub-stage archive replaces the stage's model archive at the loader's bank: ST13 area 1 (the boss arena, scene 9) addresses its class 0x24 model only in ST1301.BIN (same root as ST13.BIN, 17 models); the stage load that would swap it is skipped by the runner
-def runner_area_banks(name, data=False):
-	"""The model archives (first type-0x0C section) of the sub-stage packs of RUNNER_AREA_BANKS, written as `<stage>.area<n>.models.bin`."""
-	rules = RUNNER_AREA_BANKS.get(name)
-	if not rules: return {}
-	result = {"area_banks": {}}; blobs = {}
-	for area, pack in rules.items():
-		source = (ROOT / "build/disc-assets/DAT" / pack).read_bytes(); offset = next(offset for offset in range(0x400, len(source) - 12, 0x400) if struct.unpack_from("<I", source, offset)[0] == 0x0C); blob = disc.decompress_section(source, offset)[0]
-		if RUNNER_MODEL_BANK + len(blob) > RUNNER_ROOT_BANK: raise ValueError(f"{name} area {area} model archive overflows its loader bank")
-		result["area_banks"][str(area)] = {"models": {"address": RUNNER_MODEL_BANK, "size": len(blob), "file": f"{name}.area{area}.models.bin"}, "models_directory": f"{pack[:-4]}_{offset:05X}"}; blobs[area] = blob
-	if data: result["area_banks_data"] = blobs
-	return result
+RUNNER_FILE_TABLES, RUNNER_SELECTORS, RUNNER_FIRST_STAGE_FILE = (0x800DBAB4, 0x800DBB70), 0x800DC188, 0x3A  # GAME: file ids of each stage's archive and overlay, and the function per stage (called by 0x800BA7B0 before a stage loads) that rewrites them by story byte and flags
+def runner_file_names():
+	"""File id to name of the DAT stage files: ids run from 0x3A in name order (the sizes in the SLES file table 0x800684A0 confirm it)."""
+	return {RUNNER_FIRST_STAGE_FILE + index: name for index, name in enumerate(sorted(path.stem for path in (ROOT / "build/disc-assets/DAT").glob("ST*.BIN")))}
+def runner_selectors(image):
+	ram = image.ram(); return sorted({struct.unpack_from("<I", ram, RUNNER_SELECTORS - 0x80000000 + 4 * int(name[2:], 16))[0] for name in RUNNER_STAGES})
+def runner_archives(name, image, data=False):
+	"""Every archive/overlay pair other than the default one that the stage's selector returns over all story bytes, areas and values of the flags it tests, with the archive's models and the video memory after both files are uploaded."""
+	disc.ensure_package("unicorn", "unicorn==2.1.4"); import unicorn, itertools; from unicorn import mips_const
+	number = int(name[2:], 16); base = image.ram(); selector = struct.unpack_from("<I", base, RUNNER_SELECTORS - 0x80000000 + 4 * number)[0]; words = struct.unpack_from("<64I", base, selector - 0x80000000); end = next(index for index, word in enumerate(words) if word == 0x03E00008) + 2
+	flags = sorted({words[index + step] & 0xFFFF for index in range(end) if words[index] == 0x0C000000 | (0x800C05B4 >> 2 & 0x3FFFFFF) for step in (-1, 1) if words[index + step] >> 16 == 0x2404}); pairs = set(); block = 0x9C7E8
+	cpu = unicorn.Uc(unicorn.UC_ARCH_MIPS, unicorn.UC_MODE_MIPS32 | unicorn.UC_MODE_LITTLE_ENDIAN); cpu.mem_map(0, 0x200000); cpu.mem_write(0, base[:0x200000])
+	for story, area, values in itertools.product(range(0x15), range(10), itertools.product((0, 1), repeat=len(flags))):
+		for start, size in ((0x98538, 0x100), (0xDBAB4, 0x178)): cpu.mem_write(start, base[start:start + size])
+		cpu.mem_write(block + 0x11, bytes((area,))); cpu.mem_write(block + 0x14, bytes((story,)))
+		for flag, value in zip(flags, values):
+			cpu.reg_write(mips_const.UC_MIPS_REG_A0, flag); cpu.reg_write(mips_const.UC_MIPS_REG_SP, 0x801FF000); cpu.reg_write(mips_const.UC_MIPS_REG_GP, 0x8007890C); cpu.reg_write(mips_const.UC_MIPS_REG_RA, 0x80000800); cpu.emu_start(0x800C0558 if value else 0x800C0584, 0x80000800)
+		cpu.reg_write(mips_const.UC_MIPS_REG_A0, number); cpu.reg_write(mips_const.UC_MIPS_REG_SP, 0x801FF000); cpu.reg_write(mips_const.UC_MIPS_REG_RA, 0x80000800); cpu.emu_start(0x800BA7B0, 0x80000800)
+		pairs.add(tuple(struct.unpack("<H", cpu.mem_read(table - 0x80000000 + 2 * number, 2))[0] for table in RUNNER_FILE_TABLES))
+	default = tuple(struct.unpack_from("<H", base, table - 0x80000000 + 2 * number)[0] for table in RUNNER_FILE_TABLES); result, blobs = {}, {}; names = runner_file_names(); stage_root = disc.decompress_section((ROOT / "build/disc-assets/DAT" / runner_stage(name)["source"]).read_bytes(), 0)[0]
+	for archive, overlay in sorted(pairs - {default}):
+		key = f"{archive:x}_{overlay:x}"; source = (ROOT / "build/disc-assets/DAT" / f"{names[archive]}.BIN").read_bytes(); offset = next(offset for offset in range(0, len(source) - 12, 0x400) if struct.unpack_from("<I", source, offset)[0] == 0x0C); blob, root = disc.decompress_section(source, offset)[0], disc.decompress_section(source, 0)[0]
+		if RUNNER_MODEL_BANK + len(blob) > RUNNER_ROOT_BANK or RUNNER_ROOT_BANK + len(root) > 0x8017E000: raise ValueError(f"{name} archive {names[archive]} overflows its loader bank")
+		result[key] = {"models": {"address": RUNNER_MODEL_BANK, "size": len(blob), "file": f"{name}.{key}.models.bin"}, "models_directory": f"{names[archive]}_{offset:05X}", "vram": f"{name}.{key}.vram.bin", **({"root": {"address": RUNNER_ROOT_BANK, "size": len(root), "file": f"{name}.{key}.root.bin"}} if root != stage_root else {})}; blobs[key] = (blob, root if root != stage_root else None, names[overlay], names[archive])
+	return blobs if data else {"archives": result} if result else {}
 def runner_stage_blobs(name, image, data=False):
 	"""Decompressed stage root and model archive at the addresses the original loader fills for bank 0 (SLES 0x80026770 and 0x80023040 then publish them through scratch 0x1F800080 and 0x1F800074)."""
 	source = (ROOT / "build/disc-assets/DAT" / runner_stage(name)["source"]).read_bytes(); root = disc.decompress_section(source, 0)[0]; models = disc.decompress_section(source, runner_stage(name)["models"])[0] if runner_stage(name)["models"] is not None else b""
@@ -2460,11 +2473,11 @@ def runner_stage_blobs(name, image, data=False):
 	result = {"root": {"address": RUNNER_ROOT_BANK, "size": len(root), "file": f"{name}.root.bin"}, **({"models": {"address": RUNNER_MODEL_BANK, "size": len(models), "file": f"{name}.models.bin"}} if models else {})}
 	if data: result.update(root_data=root, models_data=models)
 	return result
-def runner_vram(name):
+def runner_vram(name, overlay=None, archive=None):
 	"""The 1024 x 512 video memory image (little-endian 16-bit words) after the common game textures, the common player textures, the stage overlay and the stage root are uploaded; effect and sprite packets sample it."""
 	import world, ui
 	disc_assets = ROOT / "build/disc-assets"; vram = bytearray(ui.textures(disc_assets / "COMMON/GAME.BIN")[0])
-	for label, path in (("COMMON/PL00T.BIN", disc_assets / "COMMON/PL00T.BIN"), (f"DAT/{name}T.BIN", disc_assets / "DAT" / f"{name}T.BIN"), (f"DAT/{name}.BIN", disc_assets / "DAT" / f"{name}.BIN")): world.texture_uploads(path.read_bytes(), vram, label)
+	for label, path in (("COMMON/PL00T.BIN", disc_assets / "COMMON/PL00T.BIN"), (f"DAT/{overlay or name + 'T'}.BIN", disc_assets / "DAT" / f"{overlay or name + 'T'}.BIN"), (f"DAT/{archive or name}.BIN", disc_assets / "DAT" / f"{archive or name}.BIN")): world.texture_uploads(path.read_bytes(), vram, label)
 	return bytes(vram)
 def runner_sections(path):
 	"""The sections of a PL00P/PL00R file: a 0x30 byte header (type 1, size, sector count, load address) then the data, each padded to 0x800."""
@@ -2480,12 +2493,12 @@ def export_runner(stages=None, output_dir=None, trace=False):
 	modules = [module for module in RUNNER_MODULES if not stages or module in stages]
 	for name in names:
 		image = MipsImage(runner_stage(name)["overlay"]); recompiler = MipsRecompiler(image); entries, end = runner_overlay_entries(recompiler)
-		seen, found, failed = runner_closure(recompiler, entries + list(RUNNER_ENGINE_ROOTS) + runner_engine_pointers(image) + sorted(hle)); hardware.update(found); errors += failed
+		seen, found, failed = runner_closure(recompiler, entries + list(RUNNER_ENGINE_ROOTS) + [0x800BA7B0] + runner_selectors(image) + runner_engine_pointers(image) + sorted(hle)); hardware.update(found); errors += failed
 		unit_of = lambda address, image=image: ("engine" if image.unit(address) in ("SLES", "GAME") else "ovl") if image.unit(address) and address not in hardware else None
 		emitter = MipsEmitter(image, unit_of, hle, trace); overlay = [function for function in seen.values() if function and unit_of(function.entry) == "ovl"]; overlays[name] = (emitter, overlay)
 		for function in seen.values():
 			if function and unit_of(function.entry) == "engine" and function.entry not in engine: engine[function.entry] = (emitter, function)
-		manifest["stages"][name] = {"unit": f"{name}.gd", "image": f"{name}.bin", "base": RUNNER_OVERLAY_BASE, "functions": len(overlay), "code_end": end, "vram": f"{name}.vram.bin", "models_directory": f"{name}_{runner_stage(name)['models']:05X}" if runner_stage(name)["models"] is not None else f"{name}_none", "attach": runner_attach_rule(name), **runner_stage_blobs(name, image), **runner_substage_bank(name), **runner_area_banks(name)}
+		manifest["stages"][name] = {"unit": f"{name}.gd", "image": f"{name}.bin", "base": RUNNER_OVERLAY_BASE, "functions": len(overlay), "code_end": end, "vram": f"{name}.vram.bin", "models_directory": f"{name}_{runner_stage(name)['models']:05X}" if runner_stage(name)["models"] is not None else f"{name}_none", "attach": runner_attach_rule(name), **runner_stage_blobs(name, image), **runner_substage_bank(name), **runner_archives(name, image)}
 	for name in modules:
 		image = MipsImage(module=name); recompiler = MipsRecompiler(image); entries, end = runner_overlay_entries(recompiler)
 		seen, found, failed = runner_closure(recompiler, entries + list(RUNNER_ENGINE_ROOTS) + runner_engine_pointers(image) + sorted(hle)); hardware.update(found); errors += failed
@@ -2517,7 +2530,9 @@ def export_runner(stages=None, output_dir=None, trace=False):
 			loaded = bytearray(runner_vram(name))  # the textures each queued pack uploads (SLES 0x8001B2D8 reads) are applied cumulatively, in load order
 			for file_id, (pack_name, _, _) in RUNNER_SUBSTAGE_BANKS[name].get("loads", {}).items():
 				import world; world.texture_uploads((ROOT / "build/disc-assets/DAT" / pack_name).read_bytes(), loaded, "DAT/" + pack_name); write_output(output / f"{name}.bank_{file_id:02x}.vram.bin", bytes(loaded))
-		for area, blob in runner_area_banks(name, True).get("area_banks_data", {}).items(): write_output(output / f"{name}.area{area}.models.bin", blob)
+		for key, (blob, root, overlay, archive) in runner_archives(name, image, True).items():
+			write_output(output / f"{name}.{key}.models.bin", blob); write_output(output / f"{name}.{key}.vram.bin", runner_vram(name, overlay, archive))
+			if root: write_output(output / f"{name}.{key}.root.bin", root)
 		write_output(output / f"{name}.vram.bin", runner_vram(name))
 	for name in modules:
 		for index, (address, data) in enumerate(runner_sections(COMMON / (name + ".BIN"))): write_output(output / f"{name}.s{index}.bin", data)

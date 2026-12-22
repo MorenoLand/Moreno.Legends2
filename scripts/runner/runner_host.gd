@@ -8,6 +8,7 @@ const Backdrop := preload("res://scripts/runner/runner_backdrop.gd")
 const Session := preload("res://scripts/runner/runner_session.gd")
 const View := preload("res://scripts/runner/runner_actor_view.gd")
 const Barriers := preload("res://scripts/runner/runner_barriers.gd")
+const HitPoints := preload("res://scripts/runner/runner_hit_points.gd")
 const RoomVariants := preload("res://scripts/world/flutter/room_variants.gd")
 const NativeFloor := preload("res://scripts/world/core/native_floor.gd")
 const PlayerScene := preload("res://scripts/runner/runner_player_scene.gd")
@@ -45,7 +46,7 @@ const LOOP_STATE := 0x80078F80
 const LOOP_TITLE := 2
 const FLAG_BYTES := 256
 ## Saved halfwords of the game block the dialogue adds to (event_script opcode 0x37 modes 1 and 2: the Pokte donation total spent by ST25's rebuild handler) and the context keys that mirror them.
-const COUNTERS := {"native_save_word78": 0x8009C860, "native_save_word7A": 0x8009C862}
+const COUNTERS := {"native_save_word78": 0x8009C860, "native_save_word7A": 0x8009C862, "native_word118": 0x8009C900}  # +0x118: the work word a stage leaves to the next one (ST0E keeps the train's health there between the two halves of its battle)
 const NATIVE_HZ := 25.0
 const CAMERA_DISTANCE := 1024
 const DOORS := [0x161, 0x261, 0x361]
@@ -86,6 +87,7 @@ var scene_camera: Camera3D
 var camera_state: Array = []
 var boss_view: Node3D
 var barriers := Barriers.new()
+var hit_points := HitPoints.new()
 var player_scene: Node
 var port_classes: Array = []
 ## Lifter blocks (attach rule lift_classes). Phases: 1 pickup requested, 2 carried, 3 thrown this tick, 4 dropped this tick.
@@ -251,7 +253,10 @@ func _loaded(opened := true) -> void:
 	_read_animations(str(manifest["models_directory"]), animations)
 	if manifest.has("bank1"):
 		_read_animations(str(manifest["bank1"]["models_directory"]), bank_animations, SUB_KEY)
-	session.begin(int(("0x" + stage.substr(2)).hex_to_int()), area, pending_story, flags)
+	var number := ("0x" + stage.substr(2)).hex_to_int()
+	session.select_archive(number, area, pending_story, flags)
+	_drain_bridge()  # the chosen model archive has to be in place before the first views and gauges
+	session.begin(number, area, pending_story, flags)
 	flags_shadow = session.read_flags()
 	_stop_on_fault()
 	last_story = pending_story
@@ -323,6 +328,7 @@ func level_loaded(parent: Node3D, area_index: int) -> void:
 			view.queue_free()
 	views.clear()
 	barriers.clear()
+	hit_points.clear()
 	boss_view = null
 	if loader != null or opening:
 		area = area_index
@@ -363,8 +369,6 @@ func _arrival_raw(machine: Machine) -> Array:
 
 func _request_area(area_index: int) -> void:
 	var machine: Machine = session.machine
-	session.apply_area_bank(area_index)
-	_drain_bridge()
 	_sync_player_in()
 	own_request = true
 	var arrival := _arrival_raw(machine)
@@ -432,6 +436,7 @@ func _flush_ports() -> void:
 		if is_instance_valid(view):
 			view.flush_hits()
 	barriers.flush(machine)
+	hit_points.flush(machine)
 	for window: int in closing:
 		if window >= 0:
 			session.hle.bridge.windows.erase(window)
@@ -540,6 +545,7 @@ func _tick(batch := 1) -> void:
 	_forward_hits()
 	_bridge_segments()
 	_sync_actors()
+	_sync_hit_points()
 	session.hle.bridge.bodies.clear()
 	_sync_placements()
 	barriers.sync(machine, level, area, gameplay.native_context)
@@ -760,7 +766,7 @@ func _bridge_segments() -> void:
 			continue
 		var start := level.to_global(Vector3(-segment["start"].x, -segment["start"].y, segment["start"].z) / 256.0)
 		var finish := level.to_global(Vector3(-segment["end"].x, -segment["end"].y, segment["end"].z) / 256.0)
-		var excluded: Array[RID] = []
+		var excluded := hit_points.rids()
 		for view in views.values():
 			if is_instance_valid(view):
 				excluded.append(view.get_rid())
@@ -786,6 +792,12 @@ func _bridge_segments() -> void:
 		for body: Object in targets:
 			body.receive_hit(word & 0xFFF, word & 0xFFFFF000, (finish - start).normalized())
 		machine.put32(int(segment["owner"]) & 0xFFFFFFFF, HIT_FEEDBACK)
+
+func _sync_hit_points() -> void:
+	var bridge = session.hle.bridge; var handled := {}
+	for view in views.values():
+		if is_instance_valid(view) and view.hittable and not view.passive: handled[view.hit_target()] = true
+	hit_points.sync(level, bridge.points if bridge.points_frame == bridge.frame else [], handled)
 
 func _port_camera() -> void:
 	var camera := _view_camera()
@@ -1226,7 +1238,6 @@ func _apply_camera() -> void:
 func _change_area(runner_area: int) -> void:
 	busy = true
 	keyframes.clear()
-	session.apply_area_bank(runner_area)  # areas the original code enters itself (scene requests) still follow the sub-stage archive rule
 	var machine: Machine = session.machine
 	var scene_after := scene_mode
 	var raw := [machine.s16(PLAYER + 0x12), machine.s16(PLAYER + 0x16), machine.s16(PLAYER + 0x1A), machine.s16(PLAYER + 0x2A) & 4095]

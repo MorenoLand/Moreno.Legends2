@@ -15,14 +15,22 @@ var blocked_scenes := {}
 var segments: Array = []
 ## Hit word addresses of the bodies registered since the host last looked whose category a player shot (category 1) hits: 2, 4 and 5 in the matrix at 0x8006B47C.
 var bodies := {}
+## The same registrations of the last frame with their raw end points and radius (the low 9 bits of the kind, in 4 raw units: SLES 0x80042A04).
+var points: Array = []
+var points_frame := -1
 ## True while the host drives the Blade Arm sequence handler (GAME 0x800CEC94); otherwise that handler is a no-op.
 var drive_blade := false
 var camera_override: Array = []
 var camera_last: Array = []
 
 
-func body(owner: int, flags: int) -> void:
-	if (flags >> 21 & 7) in [2, 4, 5]: bodies[owner & 0xFFFFFFFF] = true
+func body(owner: int, flags: int, kind: int, start: Vector3i, end: Vector3i) -> void:
+	if not (flags >> 21 & 7) in [2, 4, 5]: return
+	bodies[owner & 0xFFFFFFFF] = true
+	if points_frame != frame:
+		points_frame = frame
+		points.clear()
+	points.append({"owner": owner & 0xFFFFFFFF, "start": start, "end": end, "radius": (kind & 0x1FF) * 4})
 
 
 func message_open(window: int, bank: int, index: int) -> void:

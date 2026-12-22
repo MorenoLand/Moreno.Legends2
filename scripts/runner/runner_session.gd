@@ -13,6 +13,8 @@ const STAGE_BYTE := 0x8009C7F8
 const AREA_BYTE := 0x8009C7F9
 const STORY_PENDING := 0x8009C7FC
 const STORY_COMMITTED := 0x8009C7FD
+const ARCHIVE_IDS := 0x800DBAB4
+const OVERLAY_IDS := 0x800DBB70
 const PLAYER := 0x8008C0A0
 const CAMERA_SCRATCH := 0x801F0000
 const GEOMETRY := {24: 160 << 16, 25: 120 << 16, 26: 0x180, 27: -0x1062, 28: 0x1400000, 29: 0x155, 30: 0x100}
@@ -51,7 +53,7 @@ var frame_count := 0
 var directory := DIRECTORY
 var loaded_module := ""
 var read_seen := -1  # the queue starts at address 0 when the stage set-up has not placed a buffer, so 0 is a valid position
-var area_bank: Dictionary = {}
+var archive: Dictionary = {}
 
 
 func open(stage_name: String, source := DIRECTORY) -> bool:
@@ -76,6 +78,7 @@ func open(stage_name: String, source := DIRECTORY) -> bool:
 
 ## Runs the new-game initialisers, then the original stage set-up (GAME 0x800BA374) and area set-up (GAME 0x800BA48C) for the given stage number and area.
 func begin(stage_number: int, area: int, story: int, flags := {}) -> void:
+	select_archive(stage_number, area, story, flags)
 	machine.put8(0x1F80000D, 0)
 	for call in NEW_GAME:
 		machine.call_function(call[0], call[1] if call.size() > 1 else 0)
@@ -86,7 +89,6 @@ func begin(stage_number: int, area: int, story: int, flags := {}) -> void:
 		machine.put16(0x800968D0 + 2 * index, machine.s16(0x80073E4C + 4 * index * 64))
 	for register in GEOMETRY:
 		machine.gte.ctc2(register, GEOMETRY[register])
-	apply_area_bank(area)
 	machine.put8(STAGE_BYTE, stage_number)
 	machine.put8(AREA_BYTE, area)
 	machine.put8(STORY_PENDING, story)
@@ -116,18 +118,26 @@ func walk_to_area(area: int, position: Array, yaw: int) -> void:
 	machine.call_function(0x800BF22C)
 
 
-## The model archive of the area's sub-stage (manifest area_banks, e.g. the ST13 boss arena, whose actors are only in ST1301.BIN) replaces the stage's own at the loader's bank; the stage's archive returns when another area is entered. The host switches its model directory on the "bank" event.
-func apply_area_bank(area: int) -> void:
-	var entry: Dictionary = manifest["stages"][stage]
-	var banks: Dictionary = entry.get("area_banks", {})
-	if banks.is_empty():
+## Before a stage loads, GAME 0x800BA7B0 runs the stage's own function, which picks its archive and overlay by story byte and flags; a pair other than the default replaces the model archive, the textures and, where it differs, the stage root. The host switches its model directory on the "bank" event.
+func select_archive(stage_number: int, area: int, story: int, flags := {}) -> void:
+	var archives: Dictionary = manifest["stages"][stage].get("archives", {})
+	if archives.is_empty():
 		return
-	var wanted: Dictionary = banks.get(str(area), {"models": entry["models"], "models_directory": entry["models_directory"]})
-	if wanted == area_bank:
+	machine.put8(STAGE_BYTE, stage_number)
+	machine.put8(AREA_BYTE, area)
+	machine.put8(STORY_PENDING, story)
+	for id in flags:
+		if flags[id]:
+			set_flag(int(id))
+	machine.call_function(0x800BA7B0, stage_number)
+	var wanted: Dictionary = archives.get("%x_%x" % [machine.u16(ARCHIVE_IDS + 2 * stage_number), machine.u16(OVERLAY_IDS + 2 * stage_number)], {})
+	if wanted == archive:
 		return
-	area_bank = wanted
-	machine.load_image(directory + str(wanted["models"]["file"]), int(wanted["models"]["address"]))
-	hle.bridge.log.append(["bank", {"bank": 0, "models_directory": wanted["models_directory"]}])
+	archive = wanted
+	for kind in ["models", "root"]:
+		if archive.has(kind):
+			machine.load_image(directory + str(archive[kind]["file"]), int(archive[kind]["address"]))
+	hle.bridge.log.append(["bank", {"bank": 0, "models_directory": archive["models_directory"], "vram": archive["vram"]}])
 
 
 ## Re-creates the per-frame renderer bookkeeping of the original main loop (SLES 0x80011000..0x800110B0) that the update code writes through: buffer parity, the primitive list pointers and the two record lists the renderer drains (GAME 0x800390C4 resets them; the renderer itself only does so when the frame drew primitives, which the original's HUD always guarantees: without it the 64 slot list at 0x8009C2E8 that every dropped item appends to overflows into the game block).
@@ -398,7 +408,7 @@ func keyframe() -> Dictionary:
 	var bridge = hle.bridge
 	return {"pages": pages, "R": machine.R.duplicate(), "d": machine.gte.d.duplicate(), "c": machine.gte.c.duplicate(), "frame": hle.frame, "fades": hle.fades.duplicate(true), "rand": hle.rand_seed,
 		"bridge": [bridge.frame, bridge.windows.duplicate(true), bridge.transition_until, bridge.xa_active, bridge.camera_override.duplicate(), bridge.camera_last.duplicate()],
-		"frame_count": frame_count, "read_seen": read_seen, "area_bank": area_bank, "loaded_module": loaded_module}
+		"frame_count": frame_count, "read_seen": read_seen, "archive": archive, "loaded_module": loaded_module}
 
 
 func restore(state: Dictionary) -> void:
@@ -443,5 +453,5 @@ func restore(state: Dictionary) -> void:
 	bridge.segments.clear()
 	frame_count = state["frame_count"]
 	read_seen = state["read_seen"]
-	area_bank = state["area_bank"]
+	archive = state["archive"]
 	loaded_module = state["loaded_module"]
