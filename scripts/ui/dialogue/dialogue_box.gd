@@ -50,6 +50,7 @@ var arrow_texture: Texture2D
 var glyph_delay := 0
 var pending_typing_sound := false
 var page_ready := false
+var page_waits_for_voice := false
 var advance_blocker: Callable
 var preparation_blocker: Callable
 var voice_playing: Callable
@@ -120,6 +121,8 @@ func present_message(stage: String, entry: Dictionary) -> Dictionary:
 	var last_native_page := -1
 	for index in range(pages.size()):
 		page_index = index; var native_index := native_page_sources[index]; current_native_speed = native_page_speeds[index]; current_native_choice = native_page_choices[index]; current_choice_index = int(current_native_choice.get("selected_index", -1)); current_layout_origin = native_page_layouts[index]["origin"]; current_frame = native_page_layouts[index]["frame"]; current_layout_flags = int(native_page_layouts[index]["flags"]); current_arrow = bool(native_page_layouts[index]["arrow"]); visible_glyphs = 0; native_tick_accumulator = 0.0; native_tick_index = 0; glyph_delay = 0; pending_typing_sound = false; text_complete = false
+		# FB 1B (SLES 0x8004D1C0): the message does not go on before the voice line has ended.
+		var voice_commands: Array = entry.get("native_page_commands", []); page_waits_for_voice = native_index < voice_commands.size() and voice_commands[native_index].any(func(command: Dictionary) -> bool: return int(command["opcode"]) == 0x1B)
 		if native_index != last_native_page: native_page_started.emit(active_stage, active_index, native_index); last_native_page = native_index
 		while preparation_blocker.is_valid() and preparation_blocker.call(): await get_tree().process_frame
 		page_ready = true
@@ -128,9 +131,8 @@ func present_message(stage: String, entry: Dictionary) -> Dictionary:
 			await choice_completed
 			if bool(entry.get("continue_window", false)): return {"choice_index": current_choice_index}
 		elif native_page_wait_updates[index] > 0:
-			var page_commands: Array = entry.get("native_page_commands", [])
-			# FB 1B (SLES 0x8004D1C0): the page's delay only starts once its text is drawn and the voice line has ended.
-			if native_index < page_commands.size() and page_commands[native_index].any(func(command: Dictionary) -> bool: return int(command["opcode"]) == 0x1B):
+			# The page's delay only starts once its text is drawn and the voice line has ended.
+			if page_waits_for_voice:
 				while not text_complete or voice_playing.is_valid() and voice_playing.call(): await get_tree().process_frame
 			await _wait_native_updates(native_page_wait_updates[index])
 		else:
@@ -180,7 +182,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if preparation_blocker.is_valid() and preparation_blocker.call(): return
 	if not text_complete: pending_typing_sound = not "\n".join(pages[page_index]).substr(visible_glyphs).strip_edges().is_empty(); visible_glyphs = _page_glyph_count(pages[page_index]); text_complete = true; queue_redraw(); return
 	if not current_native_choice.is_empty(): choice_completed.emit(current_choice_index); return
-	if advance_blocker.is_valid() and advance_blocker.call(): return
+	if advance_blocker.is_valid() and advance_blocker.call() or page_waits_for_voice and voice_playing.is_valid() and voice_playing.call(): return
 	advance_requested.emit()
 func _process(delta: float) -> void:
 	if is_instance_valid(choice_pointer) and not (active and text_complete and FRAME.content_visible(self) and not current_native_choice.is_empty() and current_choice_index >= 0 and current_choice_index < int(current_native_choice.get("rows", []).size())): choice_pointer.hide()
