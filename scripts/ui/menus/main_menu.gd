@@ -23,6 +23,7 @@ signal handover_committed
 var data_save_menu_active := false
 var opening: Control
 var opening_loading := false
+var quitting := false
 var locations: Array = []
 var menu_transitioning := false
 var achievements := ConfigFile.new()
@@ -39,6 +40,7 @@ var flutter_fly_anytime := false
 var error_dialogue: Control
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().auto_accept_quit = false
 	session_loading = true
 	var menu_keys := {"ui_up": KEY_W, "ui_down": KEY_S, "ui_left": KEY_A, "ui_right": KEY_D}
 	for action in menu_keys:
@@ -154,7 +156,7 @@ func _ready() -> void:
 	_button(pause_page, "Main Menu", _confirm_main_menu)
 	_button(pause_page, "Quit to Desktop", func(): _show("quit_confirm"))
 	var confirmation := preload("res://scripts/ui/menus/confirmation_menu.gd").new(); overlay.add_child(confirmation); confirmation.configure("Return to Title Screen?"); confirmation.confirmed.connect(func(): audio.play_ui("menu_confirm"); _main_menu()); confirmation.cancelled.connect(func(): audio.play_ui("menu_cancel"); _show("pause")); confirmation.moved.connect(func(): audio.play_ui("menu_move")); pages["title_confirm"] = confirmation
-	var quit_confirmation := preload("res://scripts/ui/menus/confirmation_menu.gd").new(); overlay.add_child(quit_confirmation); quit_confirmation.configure("Quit to Desktop?"); quit_confirmation.confirmed.connect(func(): audio.play_ui("menu_confirm"); get_tree().quit()); quit_confirmation.cancelled.connect(func(): audio.play_ui("menu_cancel"); _show("pause")); quit_confirmation.moved.connect(func(): audio.play_ui("menu_move")); pages["quit_confirm"] = quit_confirmation
+	var quit_confirmation := preload("res://scripts/ui/menus/confirmation_menu.gd").new(); overlay.add_child(quit_confirmation); quit_confirmation.configure("Quit to Desktop?"); quit_confirmation.confirmed.connect(func(): audio.play_ui("menu_confirm"); quit_game()); quit_confirmation.cancelled.connect(func(): audio.play_ui("menu_cancel"); _show("pause")); quit_confirmation.moved.connect(func(): audio.play_ui("menu_move")); pages["quit_confirm"] = quit_confirmation
 	save_feedback = Label.new()
 	save_feedback.hide()
 	save_feedback.add_theme_font_size_override("font_size", 9)
@@ -289,6 +291,18 @@ func _tutorial() -> void:
 	await _circle_out()
 	await _start_session({}, "ST4A", 0, {"native_save_byte14": 0, "native_save_byte16": 1, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}})
 	if is_instance_valid(gameplay): gameplay.player.inventory["special_weapons"]["6"] = 1
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST: quit_game()
+func _load_running() -> bool:
+	return session_loading or opening_loading or handover.has("loading") or is_instance_valid(gameplay) and (gameplay.loading or is_instance_valid(gameplay.room_stream) and not gameplay.room_stream.loading_rooms.is_empty())
+## The engine crashes at exit when a suspended coroutine still holds a script, scene or transform, so a load in progress finishes first; the window is minimised and silent meanwhile, and a second request quits at once.
+func quit_game() -> void:
+	if quitting: get_tree().quit(); return
+	quitting = true
+	if _load_running():
+		get_window().mode = Window.MODE_MINIMIZED; AudioServer.set_bus_mute(0, true)
+		while _load_running(): await get_tree().process_frame
+	get_tree().quit()
 func _show_error(message: String) -> void:
 	status.hide()
 	if not is_instance_valid(error_dialogue):
@@ -474,7 +488,7 @@ func _transition_state(previous: Node3D, route: Dictionary) -> Dictionary:
 	state["entry_route"] = route.duplicate(true)
 	return state
 func _prepare_handover(route: Dictionary) -> void:
-	if session_loading or opening_loading or not is_instance_valid(gameplay) or not handover.is_empty(): return
+	if quitting or session_loading or opening_loading or not is_instance_valid(gameplay) or not handover.is_empty(): return
 	var state := _transition_state(gameplay, route)
 	if not state.is_empty(): await _start_session(state, "ST04", 0, {}, false, {}, {}, true)
 func _place_handover_camera(candidate: Node3D, shift: Dictionary) -> void:
