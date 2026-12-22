@@ -6,6 +6,7 @@ const Hle := preload("res://scripts/runner/hle.gd")
 const Gpu := preload("res://scripts/runner/runner_gpu.gd")
 const DIRECTORY := "res://assets/runner/"
 const GAME_BLOCK := 0x8009C7E8
+const REQUEST := 0x80078D08
 ## The stage load state (GAME 0x800AFD88) leaves block byte 0 at 3 when it finishes; GAME 0x800BE39C ignores message requests in any other state.
 const PLAYING := 3
 const STAGE_BYTE := 0x8009C7F8
@@ -97,6 +98,22 @@ func begin(stage_number: int, area: int, story: int, flags := {}) -> void:
 	machine.call_function(0x800BA48C, 0)
 	machine.put8(GAME_BLOCK, PLAYING)
 	read_seen = machine.u32(READ_QUEUE)
+
+
+## The original's walk through a door to another area of the stage: GAME 0x800B7BB4 files request type 1 and the state at 0x800AF074 clears it, places the player and changes the area (0x800B0420), and runs the area set-up 0x800BA48C(1), which first frees every object not marked persistent (SLES 0x8003D658(0x1FFE, 0x80) and the pool sweep), then 0x800BF22C; request type 0xFF, the streaming hand-over, keeps every object.
+func walk_to_area(area: int, position: Array, yaw: int) -> void:
+	machine.put8(REQUEST, 0)
+	machine.put8(REQUEST + 1, 0)
+	machine.put8(REQUEST + 4, machine.u8(STAGE_BYTE))
+	machine.put8(REQUEST + 5, area)
+	for index in 3:
+		machine.put16(REQUEST + 0x10 + 2 * index, position[index])
+	machine.put16(REQUEST + 0x16, yaw)
+	machine.call_function(0x800B0420, GAME_BLOCK)
+	for address in [0x800C0478, 0x800C0FF0]:
+		machine.call_function(address)
+	machine.call_function(0x800BA48C, 1)
+	machine.call_function(0x800BF22C)
 
 
 ## The model archive of the area's sub-stage (manifest area_banks, e.g. the ST13 boss arena, whose actors are only in ST1301.BIN) replaces the stage's own at the loader's bank; the stage's archive returns when another area is entered. The host switches its model directory on the "bank" event.

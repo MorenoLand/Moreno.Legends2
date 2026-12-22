@@ -361,18 +361,13 @@ func _arrival_raw(machine: Machine) -> Array:
 func _request_area(area_index: int) -> void:
 	var machine: Machine = session.machine
 	session.apply_area_bank(area_index)
+	_drain_bridge()
 	_sync_player_in()
 	own_request = true
-	machine.put8(REQUEST, 0xFF)
-	machine.put8(REQUEST + 5, area_index)
-	machine.put16(REQUEST + 8, 0)
-	machine.put16(REQUEST + 0xC, 0)
 	var arrival := _arrival_raw(machine)
 	arrival_hold = ARRIVAL_TICKS if arrival_pinned else 0
 	arrival_point = arrival
-	machine.put16(REQUEST + 0x10, arrival[0])
-	machine.put16(REQUEST + 0x12, arrival[1])
-	machine.put16(REQUEST + 0x14, arrival[2])
+	session.walk_to_area(area_index, arrival, machine.u16(PLAYER + 0x2A))
 
 func _physics_process(delta: float) -> void:
 	if opening:
@@ -1003,6 +998,8 @@ func _area_slot() -> int:
 	return 0
 
 func _sync_actors() -> void:
+	if requested_area >= 0:
+		return  # the streamed room is already the new one while the objects are still the old area's: drawn now they would stand displaced through its walls
 	var machine: Machine = session.machine
 	var live := {}
 	# The port only owns its classes outside scenes: a scene's actors (Bluecher, Barrel, Roll) are the original's own spawns and the port has no copy of them yet.
