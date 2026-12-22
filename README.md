@@ -22,7 +22,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Yosyonke City | ST08, ST09, ST0A, ST0B, ST0C, ST47 | 16 | All stages | Yes | The landing in ST08 and the lift ride in ST0B are played by the port |
 | Calinca Tundra | ST0D, ST0E | 5 | All stages | Yes | - |
 | Abandoned Mine | ST0F | 13 | All stages | Yes | - |
-| Forbidden Island | ST10, ST11, ST1D | 6 | Some stages | Yes | - |
+| Forbidden Island | ST10, ST11, ST1D | 6 | All stages | Yes | - |
 | Manda Ruins | ST12, ST13, ST14 | 23 | All stages | Yes | - |
 | Nino Island | ST15, ST16, ST18, ST19 | 12 | All stages | Yes | - |
 | King Glydon | ST17 | 3 | All stages | Yes | - |
