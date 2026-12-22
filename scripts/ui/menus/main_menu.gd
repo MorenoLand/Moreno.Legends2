@@ -490,11 +490,14 @@ func _activate_candidate(candidate: Node3D, previous: Node3D, state: Dictionary,
 	if not committing: await _resume(not OS.has_feature("web"))
 	_clear_circle()
 	if not committing: await preload("res://scripts/runner/runner_host.gd").placed(gameplay)
+	var original_landing := false
 	if bool(state.get("entry_route", {}).get("flutter_landing", false)) and not committing:
-		if is_instance_valid(docked_hull) and not await preload("res://scripts/world/flutter/flutter_dock.gd").land(gameplay, docked_hull): push_error("Flutter landing sequence failed: " + gameplay.native_scenes.last_error)
-		gameplay.set_meta("native_landing_active", false)
+		original_landing = await preload("res://scripts/world/flutter/flutter_dock.gd").original(gameplay)
+		if not original_landing and is_instance_valid(docked_hull) and not await preload("res://scripts/world/flutter/flutter_dock.gd").land(gameplay, docked_hull): push_error("Flutter landing sequence failed: " + gameplay.native_scenes.last_error)
+		if not original_landing: gameplay.set_meta("native_landing_active", false)
 	await gameplay.transition_overlay.request(entry_fade_code)
-	gameplay.player.set_physics_process(true); session_loading = false
+	if not original_landing: gameplay.player.set_physics_process(true)
+	session_loading = false
 	gameplay.request_handover_preload()
 func _session_end(background: bool) -> void:
 	if background: handover = {}

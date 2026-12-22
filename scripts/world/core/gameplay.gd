@@ -350,6 +350,7 @@ func _prepare_area(transition: bool = false) -> bool:
 		shape.shape = solid
 		body.add_child(shape)
 		mesh_node.add_child(body)
+		if preload("res://scripts/world/core/native_floor.gd").slender(mesh_node.mesh): continue
 		var camera_body := StaticBody3D.new()
 		camera_body.collision_layer = 4
 		camera_body.collision_mask = 0
@@ -805,7 +806,7 @@ func _native_context_changed(stage: String, area: int) -> void:
 	var scene_parent: Node3D = room_stream.room_root(stage, area) if streaming_rooms else level
 	if not is_instance_valid(scene_parent): return
 	for trigger: Dictionary in _scene_triggers(stage):
-		if not trigger.has("event_flag"): continue
+		if not trigger.has("event_flag") or preload("res://scripts/runner/runner_host.gd").plays_scene(stage, int(trigger["scene_id"]), native_context): continue
 		var flags: Dictionary = native_context.get("event_flags", {}); var id := int(trigger["event_flag"])
 		if not bool(flags.get(id, flags.get(str(id), false))): continue
 		flags[id] = false; flags[str(id)] = false; native_context["event_flags"] = flags

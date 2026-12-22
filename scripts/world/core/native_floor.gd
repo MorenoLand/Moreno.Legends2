@@ -158,6 +158,10 @@ static func solid_faces(faces: PackedVector3Array) -> PackedVector3Array:
 	for index in range(0, faces.size() - 2, 3):
 		if (faces[index + 1] - faces[index]).cross(faces[index + 2] - faces[index]).length_squared() > 1e-12: kept.append(faces[index]); kept.append(faces[index + 1]); kept.append(faces[index + 2])
 	return kept
+## A ladder or post is no wall for the camera of a player standing against it.
+static func slender(mesh: Mesh) -> bool:
+	var extent := mesh.get_aabb().size
+	return maxf(extent.x, extent.z) <= 0.5 and extent.y >= 1.5
 static func trimesh(mesh: Mesh) -> ConcavePolygonShape3D:
 	var faces := solid_faces(mesh.get_faces())
 	if faces.is_empty(): return null

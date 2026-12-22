@@ -45,6 +45,13 @@ static func load_into(parent: Node3D, stage: String, area: int, native_context: 
 			enabled_set_ids[spawn_set_id] = true; enabled_sets.append(spawn_set_id); found_enabled = true
 		if not found_enabled: break
 	var registry_key := "native_scripted_actor_registry_%s_%d" % [stage, area]; var registry: Dictionary = parent.get_meta(registry_key, {}); var slot_pointers: Dictionary = parent.get_meta(registry_key + "_slots", {}); var action_sets := {}; var deferred_pose := false
+	if active and runner_owned(stage):  # the original code runs these handlers itself: their flags and scene calls must not happen twice
+		var runner_handlers := {}
+		for id: String in enabled_sets:
+			for effect: Dictionary in spawn_sets_by_id[id].get("source", {}).get("native_side_effects", []):
+				if str(effect.get("kind", "")) == "call": runner_handlers[str(spawn_sets_by_id[id]["source"].get("callback", ""))] = true
+		for id: String in enabled_sets:
+			if runner_handlers.has(str(spawn_sets_by_id[id].get("source", {}).get("callback", ""))): action_sets[id] = true
 	prefetch.clear()
 	for entry: Dictionary in scripted.get("instances", []):
 		if port_spawns(stage, entry) and enabled_set_ids.has(str(entry.get("spawn_set", ""))) and not excluded_roles.has(str(entry.get("role", ""))) and (active or not spawn_sets_by_id.get(str(entry.get("spawn_set", "")), {}).get("source", {}).has("controller")) and _prefetchable(entry): prefetch.append("res://assets/levels/%s/%s" % [stage, str(entry.get("model_file", ""))])
@@ -73,15 +80,9 @@ static func load_into(parent: Node3D, stage: String, area: int, native_context: 
 			if active: _attach_spawn_actions(node, spawn_set_id, spawn_source, action_sets)
 		if not is_instance_valid(parent): return created
 	if active:
-		var runner_handlers := {}
-		if runner_owned(stage):
-			for id: String in enabled_sets:
-				for effect: Dictionary in spawn_sets_by_id[id].get("source", {}).get("native_side_effects", []):
-					if str(effect.get("kind", "")) == "call": runner_handlers[str(spawn_sets_by_id[id]["source"].get("callback", ""))] = true
 		for id: String in enabled_sets:
 			if action_sets.has(id): continue
 			var script_source: Dictionary = spawn_sets_by_id[id].get("source", {})
-			if runner_handlers.has(str(script_source.get("callback", ""))): continue
 			if script_source.get("native_side_effects", []).is_empty() and script_source.get("native_local_state_mutations", []).is_empty(): continue
 			var name := "NativeScriptActions_" + id; var controller := parent.get_node_or_null(name) as Node3D
 			if controller == null: controller = Node3D.new(); controller.name = name; parent.add_child(controller); controller.set_meta("native_stage", stage); controller.set_meta("native_area", area)

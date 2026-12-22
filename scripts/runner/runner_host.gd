@@ -1525,6 +1525,7 @@ func _begin_scene() -> void:
 	gameplay.player.velocity = Vector3.ZERO
 	gameplay.player.set_physics_process(false)
 	gameplay.set_scene_presentation(true)
+	preload("res://scripts/world/flutter/flutter_dock.gd").scene_began(gameplay, self, session.machine.u8(SCENE_ACTIVE + 1))
 	_begin_scene_camera()
 	if PlayerScene.available(stage):
 		player_scene = PlayerScene.new()

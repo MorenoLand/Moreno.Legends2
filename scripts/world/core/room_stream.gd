@@ -997,6 +997,7 @@ func _add_collision(mesh_node: MeshInstance3D, mesh: Mesh, layers: Array[int] = 
 	var geometry := preload("res://scripts/world/core/native_floor.gd").trimesh(mesh)
 	if geometry == null: return
 	for layer: int in layers:
+		if layer == 4 and preload("res://scripts/world/core/native_floor.gd").slender(mesh): continue
 		var body := StaticBody3D.new(); body.name = "RoomCollision_%d" % layer; body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = geometry.duplicate() if layer == 4 else geometry
 		if layer == 4 and shape.shape is ConcavePolygonShape3D: (shape.shape as ConcavePolygonShape3D).backface_collision = true
 		body.add_child(shape); mesh_node.add_child(body)
