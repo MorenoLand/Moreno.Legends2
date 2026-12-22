@@ -71,7 +71,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 - Some achievements are not wired to their triggers.
 - Roll at the Flutter landing: her messages, walking and head turn follow the original code but have not been compared on screen.
 - Web build: the default export is single-threaded, so heavy scenes run slower than on desktop. `export_web.py --threads` builds with worker threads and needs a cross-origin isolated server.
-- Web build: on Windows browsers that draw through Direct3D 11 the graphics context is lost during the opening.
+- Dungeon and field maps of ST0D, ST0E, ST11, ST1D and ST1F keep their early-story models and textures later in the story.
 
 ## Running and building
 
