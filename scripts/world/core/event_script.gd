@@ -3,6 +3,14 @@ signal source_call_started(stage: String, address: String, message_index: int)
 signal source_call_finished(stage: String, address: String, message_index: int)
 signal native_command_requested(stage: String, message_index: int, opcode: int, arguments: Array, source_command: Dictionary, source_actor: Node3D)
 signal native_context_changed(stage: String, context: Dictionary)
+# Ranking names (FB 49, FB 4A): the 44 letters at SLES 0x8006B9A4 as glyph codes, each drawn centred in a 12-pixel cell (marker CELL); NAME_LETTER + n stands for letter n of the name being entered.
+const NAME_CODES := [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 16, 19, 79, 91, 76]
+const NAME_GLYPHS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'!?\uE010:-. "
+const CELL := "\uE0DF"
+const NAME_LETTER := 0xE0E0
+# FB 2E moves the pen: marker PEN and a character PEN_ZERO + pixels.
+const PEN := "\uE0DE"
+const PEN_ZERO := 0xE200
 var dialogue: Control
 var banks: Dictionary = {}
 var entries: Dictionary = {}
@@ -320,12 +328,28 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 						if not simulated_context.has("event_flags") or not simulated_context["event_flags"] is Dictionary: return {"supported": false}
 						var event_id := (int(arguments[0]) << 8) | int(arguments[1]); var simulated_flags: Dictionary = simulated_context["event_flags"]; var event_key: Variant = event_id if simulated_flags.has(event_id) or not simulated_flags.has(str(event_id)) else str(event_id); simulated_flags[event_key] = opcode == 0x26; simulated_context["event_flags"] = simulated_flags
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
-				0x0A, 0x0B, 0x20, 0x22, 0x2E:
+				0x2E:
+					var pen := PEN + String.chr(PEN_ZERO + (arguments[0] - 256 if arguments[0] > 127 else arguments[0])); page_text += pen; _append_speed(page_speed_counts, pen, 0)
+				0x0A, 0x0B, 0x20, 0x22:
 					pass
 				0x3D:
 					var item_text := str(simulated_context.get("native_item_name", "")); page_text += item_text; _append_speed(page_speed_counts, item_text, page_speed)
 				0x0C, 0x1A, 0x1B, 0x3C:
 					if opcode == 0x3C and arguments.size() != 12: return {"supported": false}
+					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
+				0x23:
+					if arguments.size() != 1: return {"supported": false}
+					var time_text := race_time(int(window_state.get("ranking_time", simulated_context.get("native_message_time", -1))), arguments[0] == 2); page_text += time_text; _append_speed(page_speed_counts, time_text, page_speed)
+				0x48, 0x49, 0x4B:
+					var rankings: Array = simulated_context.get("native_rankings", [])
+					if arguments.size() != 1 or arguments[0] >= rankings.size(): return {"supported": false}
+					if opcode == 0x48: window_state["ranking_time"] = int(rankings[arguments[0]][4])
+					elif opcode == 0x4B: window_state["ranking_entry"] = arguments[0]
+					else:
+						var name_text := ""
+						for letter in 3: name_text += CELL + (String.chr(NAME_LETTER + letter) if int(window_state.get("ranking_entry", -1)) == arguments[0] else name_glyph(int(rankings[arguments[0]][letter])))
+						page_text += name_text; _append_speed(page_speed_counts, name_text, page_speed)
+				0x4A:
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
 				0x07:
 					visited.clear()  # waits for another window, after which a topic menu goes back to its own start
@@ -350,6 +374,13 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 		elif not current_page_commands.is_empty(): tail_commands = current_page_commands
 		return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
 	return {"supported": false}
+# FB 23 (SLES 0x8004D5B8): 50 Hz frames in the upper bits and the hundredths digit in the low four; a negative time is dashes.
+static func race_time(value: int, race: bool) -> String:
+	if value < 0: return "--:--:--"
+	if not race: value = mini(value, 17999999); return "%02d:%02d:%02d" % [value / 180000, value / 3000 % 60, value / 50 % 60]
+	var frames := value >> 4; var minutes := frames % 180000 / 3000; return "%s%d'%02d\"%02d" % [str(minutes / 10) if minutes >= 10 else "\uE050", minutes % 10, frames / 50 % 60, frames % 50 / 5 * 10 + (value & 15)]
+static func name_glyph(code: int) -> String:
+	var index := NAME_CODES.find(code); return NAME_GLYPHS.substr(index, 1) if index >= 0 else " "
 # A save point's greeting ends in its menu (the message whose FB 13 opens window 1), which gameplay runs.
 func _is_service_menu(stage: String, index: int) -> bool:
 	return entries[stage].has(index) and entries[stage][index].get("native_commands", []).any(func(command: Dictionary) -> bool: return _native_opcode(command) == 0x13 and _native_arguments(command)[0] == 1)

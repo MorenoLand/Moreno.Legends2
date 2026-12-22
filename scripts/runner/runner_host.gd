@@ -55,6 +55,11 @@ const COUNTERS := {"native_save_word1C": 0x8009C804, "native_save_word78": 0x800
 ## Roll's diary entries (0xFF free): the original appends them at an area start inside the runner (SLES 0x80051710), the port at its own area changes.
 const DIARY := 0x8009C874
 const DIARY_SLOTS := 32
+## The circuit rankings: three places on each of three circuits, 12 bytes each (four glyph halfwords of the name, then the time).
+const RANKINGS := 0x8009C894
+const RACE_STAGES := ["ST59", "ST5A", "ST5B"]
+## Message windows, 128 bytes each: the time at +0x64 and the number at +0x68 are set by the stage right after it opened the message.
+const WINDOWS := 0x8009F5B0
 const NATIVE_HZ := 25.0
 const CAMERA_DISTANCE := 1024
 const DOORS := [0x161, 0x261, 0x361]
@@ -135,6 +140,9 @@ var pending_story := 0
 var job: Thread
 var ticking := false
 var closing: Array = []
+var rankings_shadow: Array = []
+var race_clock: Control
+var race_clock_window := -1
 var hold_released := false
 var defended: Array = []
 var statue: Array = []
@@ -297,6 +305,7 @@ func _adopt_start() -> void:
 
 # A stage handover reparents the host while its session is still loading; only a host that is going away joins its threads.
 func _exit_tree() -> void:
+	if is_instance_valid(race_clock): race_clock.queue_free()
 	Playback.end(self)
 	if is_queued_for_deletion():
 		if loader != null:
@@ -1048,6 +1057,11 @@ func _sync_flags_in() -> void:
 		if value != int(counter_shadow.get(key, 0)):
 			session.machine.put16(COUNTERS[key], value)
 			counter_shadow[key] = value
+	if stage in RACE_STAGES:
+		var rankings: Array = gameplay.native_context.get("native_rankings", [])
+		if rankings.size() == 9 and rankings != rankings_shadow:
+			_write_rankings(rankings)
+			rankings_shadow = rankings.duplicate(true)
 	var diary: Array = gameplay.native_context.get("native_diary", [])
 	if diary != diary_shadow:
 		diary_shadow = diary.duplicate()
@@ -1074,6 +1088,19 @@ func _set_runner_flag(id: int, value: bool) -> void:
 		session.clear_flag(id)
 		flags_shadow[id >> 3] &= ~(1 << (id & 7))
 
+func _read_rankings() -> Array:
+	var machine: Machine = session.machine
+	return range(9).map(func(place: int) -> Array:
+		var entry := RANKINGS + place * 12
+		return [machine.u16(entry), machine.u16(entry + 2), machine.u16(entry + 4), machine.u16(entry + 6), machine.s32(entry + 8)])
+
+
+func _write_rankings(rankings: Array) -> void:
+	for place in rankings.size():
+		for letter in 4: session.machine.put16(RANKINGS + place * 12 + letter * 2, int(rankings[place][letter]))
+		session.machine.put32(RANKINGS + place * 12 + 8, int(rankings[place][4]))
+
+
 func _sync_flags_out() -> void:
 	var level_now: int = session.machine.u8(Session.DIFFICULTY_BYTE)
 	if level_now != difficulty:
@@ -1084,6 +1111,11 @@ func _sync_flags_out() -> void:
 		if value != int(counter_shadow.get(key, 0)):
 			counter_shadow[key] = value
 			gameplay.native_context[key] = value
+	if stage in RACE_STAGES:
+		var rankings := _read_rankings()
+		if rankings != rankings_shadow:
+			rankings_shadow = rankings
+			gameplay.native_context["native_rankings"] = rankings.duplicate(true)
 	var now: PackedByteArray = session.read_flags()
 	if now == flags_shadow:
 		return
@@ -1292,16 +1324,38 @@ func _fade_xa(speed: int) -> void:
 		tween.tween_callback(voice.stop)
 
 func _close_window(window: int) -> void:
+	if is_instance_valid(race_clock) and window in [race_clock_window, -1]: race_clock.queue_free()
 	closing.append(window)
 
 func _message(window: int, bank: int, index: int) -> void:
+	var record := WINDOWS + window * 128
+	if stage in RACE_STAGES and _show_race_clock(window, index, record): return
+	gameplay.native_context["native_message_time"] = session.machine.s32(record + 0x64)
+	gameplay.native_context["native_message_number"] = session.machine.s32(record + 0x68)
 	while bool(gameplay.dialogue_box.get("active")):
 		await get_tree().physics_frame
 	if gameplay.event_script.can_play_bound_message(stage, "0x%08X" % (bank & 0xFFFFFFFF), index):
 		await gameplay.event_script.play_bound_message(stage, "0x%08X" % (bank & 0xFFFFFFFF), index, "runner", null, window)
 	else:
 		push_error("Runner: message %d of bank 0x%08X has no page" % [index, bank & 0xFFFFFFFF])
+	var name: Array = gameplay.dialogue_box.entered_name
+	if not name.is_empty():
+		for letter in 3: session.machine.put16(RANKINGS + int(name[0]) * 12 + letter * 2, int(name[letter + 1]))
+		session.machine.put16(RANKINGS + int(name[0]) * 12 + 6, 0xFF)
+		gameplay.dialogue_box.entered_name = []
 	closing.append(window)
+
+## Message 20 of a circuit is not a text to read but the running clock: its window stays up beside the race until the stage closes it.
+func _show_race_clock(window: int, index: int, record: int) -> bool:
+	gameplay.event_script.prepare_stage(stage)
+	var commands: Array = gameplay.event_script.entries[stage].get(index, {}).get("native_commands", [])
+	if commands.is_empty() or str(commands[-1]["opcode"]) != "0x2B" or str(commands[-2]["opcode"]) != "0x23": return false
+	if is_instance_valid(race_clock): race_clock.queue_free()
+	race_clock = preload("res://scripts/ui/hud/race_clock.gd").new()
+	gameplay.get_node("HUD").add_child(race_clock)
+	race_clock.configure(gameplay.dialogue_box, commands.filter(func(command: Dictionary) -> bool: return str(command["opcode"]) == "0x06")[0]["arguments"], func() -> String: return gameplay.event_script.race_time(session.machine.s32(record + 0x64), true))
+	race_clock_window = window
+	return true
 
 func _bind_boss(actor: int, shift: int, color: int) -> void:
 	var view = views.get(actor)
@@ -1471,7 +1525,7 @@ func _quiet() -> bool:
 	return not (busy or finished or opening) and bridge.windows.is_empty() and bridge.log.is_empty() and closing.is_empty() and not bool(gameplay.dialogue_box.get("active")) and gameplay.transition_overlay.is_idle() and not gameplay.voice_loading and requested_area < 0 and pending_area < 0 and arrival_hold == 0 and grab_view == null and start_ticks == 0 and pending_shots.is_empty()
 func _keyframe() -> void:
 	var context: Dictionary = gameplay.native_context; var values := {}
-	for key: String in ["native_save_byte14", "native_save_byte15", "native_diary"] + COUNTERS.keys(): values[key] = context.get(key, null)
+	for key: String in ["native_save_byte14", "native_save_byte15", "native_diary", "native_rankings"] + COUNTERS.keys(): values[key] = context.get(key, null)
 	var overlay = gameplay.transition_overlay
 	keyframes.append({"session": session.keyframe(), "frame_count": session.frame_count, "camera_state": camera_state.duplicate(), "flags_shadow": flags_shadow.duplicate(), "counter_shadow": counter_shadow.duplicate(), "placements": placement_states.duplicate(), "last_story": last_story, "last_committed": last_committed, "shake": shake, "pickup": [pickup_life, pickup_zenny], "context": values, "flags": (context.get("event_flags", {}) as Dictionary).duplicate(), "player": [gameplay.player.health, gameplay.player.zenny], "voice": [voice_id, voice_start], "area": area, "drawn": [built, built_world, strips], "covered": overlay.is_covered(), "additive": overlay.effect != null and bool(overlay.effect.get_shader_parameter("additive"))})
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()

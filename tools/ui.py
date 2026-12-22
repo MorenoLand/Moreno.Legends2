@@ -458,7 +458,7 @@ def native_item_text(code):
 	return decode_native_text(executable[start:cursor])
 def native_program_trace(data, payload_offset, payload_size, message_offset, entry_offsets):
 	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; text_mode = False; runs = []; commands = []; unresolved = []; status = "bank_end"
-	lengths.update({0x07: 4, 0x0B: 2, 0x13: 4, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
+	lengths.update({0x07: 4, 0x0B: 2, 0x23: 3, 0x48: 3, 0x49: 3, 0x4A: 3, 0x4B: 3, 0x13: 4, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
 	for _ in range(2048):
 		if cursor >= payload_size: break
 		value = data[payload_offset + cursor]
@@ -472,8 +472,7 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 			while end < payload_size and data[payload_offset + end] not in (0xFB, 0xFD, 0xFE, 0xFF): end += 1
 			raw = data[payload_offset + cursor:payload_offset + end]
 			if text_mode:
-				text = decode_native_text(raw)
-				if text: runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": raw.hex(), "text": text})
+				runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": raw.hex(), "text": decode_native_text(raw)})
 			cursor = end; continue
 		if cursor + 1 >= payload_size: status = "truncated_opcode"; break
 		opcode = data[payload_offset + cursor + 1]
@@ -515,6 +514,8 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		elif opcode == 0x0B:
 			command.update(effect="text_color_reset", source="program SLES0x80048288 advances2; text renderer FB 0B handler SLES0x8004C6B8 restores context+0x21 from +0x22")
 			runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": "", "text": chr(0xE0FF), "dynamic": "text_color", "native_length": 2})
+		elif opcode == 0x23: command.update(effect="variable_time_text", value_source=["0x8009C808", "message_context+0x64", "message_context+0x64"][min(args[0], 2)], time_format="race" if args[0] == 2 else "clock", source="SLES0x8004D9E0 formats through 0x8004D5B8: value >> 4 counts 50 Hz frames, the low digit is the hundredths")
+		elif opcode in (0x48, 0x49, 0x4A, 0x4B): command.update(effect={0x48: "ranking_time_select", 0x49: "ranking_name_text", 0x4A: "ranking_name_entry", 0x4B: "ranking_name_reset"}[opcode], ranking_index=args[0], ranking_table="0x8009C894", source={0x48: "SLES0x8004ED60: context+0x64 = time (+8) of the 12-byte ranking entry", 0x49: "SLES0x8004EE4C: three letters in 12-pixel cells", 0x4A: "SLES0x8004F118: 44 letters at 0x8006B9A4", 0x4B: "SLES0x8004F2D8: name = AAA"}[opcode])
 		elif opcode == 0x07: command.update(effect="window_wait", window_id=args[0], until="free" if args[1] else "idle", source="SLES0x8004C4D8: window word 0x8009F5B0+128*n; byte +3 set waits for 0, clear waits for no state bits 0xF0 or bit 0x08000000")
 		elif opcode == 0x13: command.update(effect="choice_message_open", window_id=args[0], candidate_indices=list(args[2:]), skip_index=255, bank_pointer="message_context+0x28", source="SLES0x8004CDCC: opens the message of the chosen row in window args[0] through 0x80048474 and keeps running the program")
 		elif opcode == 0x12: command.update(effect="nested_message_open", window_id=args[0], message_index=args[1], bank_pointer="message_context+0x28", source="SLES0x8004CD68: advances4, opens bank message args[1] in window args[0] through 0x80048474 and keeps running the program")
@@ -546,6 +547,14 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		# SLES0x8004E528 leaves the reader parked on FB3C (context flag 0x40, returns 0) until the stage changes, so the bytes after it are never drawn.
 		if opcode == 0x3C: status = "stage_request"; break
 	else: status = "step_limit"
+	# Next to an inserted value the edge spaces and line breaks of a run belong to the text.
+	values = [command["file_offset"] for command in commands if command["opcode"] in ("0x21", "0x23", "0x2E", "0x49")]
+	for index, run in enumerate(runs):
+		if run.get("dynamic"): continue
+		before = runs[index - 1]["file_offset"] if index else -1; after = runs[index + 1]["file_offset"] if index + 1 < len(runs) else payload_offset + payload_size; whole = decode_native_text(bytes.fromhex(run["raw_hex"]), False)
+		left = any(before < value < run["file_offset"] for value in values); right = any(run["file_offset"] < value < after for value in values)
+		if left or right: run["text"] = whole if left and right else whole.rstrip() if left else whole.lstrip()
+	runs = [run for run in runs if run["text"]]
 	for command in commands:
 		if command["opcode"] == "0x09": command.update(effect="text_speed", instant=command["arguments"][0] == 0, updates_per_glyph=command["arguments"][0], tick_rate=25)
 		elif command["opcode"] == "0x0F": command.update(effect="choice_row_marker", row_index=command["arguments"][0], primary_behavior="advance3 only", secondary_handler="0x8004C854", secondary_behavior="Highlight following glyphs when row index equals window choice bits8..11")
