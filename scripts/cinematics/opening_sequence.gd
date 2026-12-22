@@ -448,7 +448,7 @@ func _keyframe() -> void:
 		rows[slot] = {"actor": actor, "pose": Playback.pose(actor["node"]), "clock": actor["clock"], "control": actor["control"], "yaw": actor["yaw"], "forward": actor["forward"], "fields": actor["fields"].duplicate(), "surfaces": surfaces}
 	var layers: Array = []
 	for layer: Dictionary in effects.actors: layers.append([layer, layer["age"], layer["phases"].duplicate(), layer["source"], layer["parameter"]])
-	var frame := {"tick": total_tick, "values": values, "actors": rows, "curves": [focus_curve.duplicate(), orbit_curve.duplicate(), eye_curve.duplicate()], "effects": layers, "overlay": [effects.overlay_key, effects.overlay_tick], "map": world.get_node_or_null("StageMap"), "camera": [Playback.pose(camera)] + META.map(func(key: String) -> Variant: return camera.get_meta(key) if camera.has_meta(key) else null), "covered": veil.is_covered(), "additive": veil.effect != null and bool(veil.effect.get_shader_parameter("additive"))}
+	var frame := {"tick": total_tick, "values": values, "actors": rows, "curves": [focus_curve.duplicate(), orbit_curve.duplicate(), eye_curve.duplicate()], "effects": layers, "overlay": [effects.overlay_key, effects.overlay_tick], "map": world.get_node_or_null("StageMap"), "camera": [Playback.pose(camera)] + META.map(func(key: String) -> Variant: return camera.get_meta(key) if camera.has_meta(key) else null), "covered": veil.is_covered(), "additive": veil.effect != null and veil.effect.get_shader_parameter("additive") == true}
 	if not keyframes.is_empty() and int(keyframes.back()["tick"]) == total_tick: keyframes.pop_back()
 	keyframes.append(frame)
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()

@@ -40,7 +40,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Pokte Mayor's Home | ST32 | 1 | All stages | Yes | - |
 | Nino Ruins | ST35, ST36, ST37, ST38 | 49 | All stages | Yes | - |
 | Flutter new-game scene | ST39 | 2 | All stages | Yes | - |
-| Sulphur-Bottom / Forbidden Island scenes | ST3A | 4 | All stages | Yes | The scene is played by the port |
+| Sulphur-Bottom / Forbidden Island scenes | ST3A | 4 | All stages | Yes | - |
 | Sulphur-Bottom | ST3D, ST3E, ST3F, ST4B | 19 | All stages | Yes | The shop menu in ST3F is port code |
 | Elysium | ST40 | 14 | All stages | Yes | - |
 | Defense Area | ST41, ST42 | 31 | All stages | Yes | - |

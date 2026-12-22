@@ -259,8 +259,11 @@ func prepare_camera() -> void:
 func render_world() -> Dictionary:
 	var world := []
 	var screen := []
+	var behind := Gpu.backdrop(machine) if not manifest["stages"][stage].has("stream") else {}
 	var slots := Gpu.slots(machine, direct_start, direct_end) if direct_end > direct_start else {}
 	for packet: Dictionary in Gpu.span(machine, direct_start, direct_end, {}):
+		if behind.has(packet["address"]):
+			continue
 		var slot: int = slots.get(packet["address"], 0)
 		if slot >= DIRECT_SLOT:
 			world.append({"depth": slot * 4.0, "packets": [packet]})
@@ -326,7 +329,7 @@ func render_world() -> Dictionary:
 	var rows := []
 	for row in 3:
 		rows.append(Vector3(machine.s16(CAMERA_MATRIX + row * 6), machine.s16(CAMERA_MATRIX + row * 6 + 2), machine.s16(CAMERA_MATRIX + row * 6 + 4)) / 4096.0)
-	return {"world": world, "screen": screen, "depths": machine.gte.depths, "camera": {"rows": rows, "translation": Vector3(machine.s32(CAMERA_MATRIX + 0x14), machine.s32(CAMERA_MATRIX + 0x18), machine.s32(CAMERA_MATRIX + 0x1C)), "projection": gte_projection(), "centre": Vector2(machine.gte.c[24] >> 16, machine.gte.c[25] >> 16)}}
+	return {"world": world, "screen": screen, "backdrop": behind.values().filter(func(packet: Dictionary) -> bool: return not packet.is_empty()), "depths": machine.gte.depths, "camera": {"rows": rows, "translation": Vector3(machine.s32(CAMERA_MATRIX + 0x14), machine.s32(CAMERA_MATRIX + 0x18), machine.s32(CAMERA_MATRIX + 0x1C)), "projection": gte_projection(), "centre": Vector2(machine.gte.c[24] >> 16, machine.gte.c[25] >> 16)}}
 
 
 func _words(address: int, count: int) -> Array:

@@ -143,6 +143,8 @@ var last_wall := 0
 var effects: CanvasLayer
 var backdrop: CanvasLayer
 var strips: Array = []
+var sky: CanvasLayer
+var built_sky: Array = [[], [], []]
 var pending_story := 0
 var job: Thread
 var ticking := false
@@ -219,6 +221,11 @@ static func attach(parent: Node3D, stage_name: String, area_index: int, context:
 	gameplay.add_child(host)
 	host.start(parent, area_index, int(context["native_save_byte14"]))
 
+## Whether the stage's original code starts this scene itself in this session.
+static func plays_scene(stage_name: String, scene: int, context: Dictionary) -> bool:
+	var rule: Dictionary = Props._read_manifest(DIRECTORY + "manifest.json").get("stages", {}).get(stage_name, {}).get("attach", {})
+	return bool(rule.get("enabled", false)) and int(context.get("native_save_byte14", 0)) >= int(rule.get("min_story", 0)) and not float(scene) in rule.get("port_scenes", [])
+
 ## Waits for the stage's original code: the session opens on a thread, and control before it is done would start in a stage without its actors (or, with original_start, at the port's spawn).
 static func placed(gameplay: Node) -> void:
 	var host := gameplay.get_node_or_null("RunnerHost")
@@ -283,6 +290,10 @@ func _loaded(opened := true) -> void:
 	backdrop.name = "RunnerBackdrop"
 	add_child(backdrop)
 	backdrop.configure()
+	sky = Effects.new()
+	sky.name = "RunnerSky"
+	add_child(sky)
+	sky.configure("", -9)
 	session.hle.bridge.grab_handler = Callable(self, "_grab")
 	session.hle.bridge.hold_handler = Callable(self, "_hold")
 	gameplay.player.hold_ended.connect(_hold_ended)
@@ -582,6 +593,7 @@ func _render(view: Array) -> void:
 		var flat: Array = effects.build_pictures(pages, view[1])
 		for mode in built.size(): built[mode].append_array(flat[mode])
 	built_world = effects.build_world(drawn) if not view.is_empty() else []
+	built_sky = effects.build(Effects.widen(drawn["backdrop"], view[1].x / view[1].y), session.gte_projection(), view[0], view[1]) if not view.is_empty() else [[], [], []]
 	strips = session.background() if not view.is_empty() else []
 
 func _tick(batch := 1) -> void:
@@ -661,7 +673,8 @@ func _tick(batch := 1) -> void:
 		effects.show_batches(built)
 		effects.show_world(built_world, level.global_transform)
 		backdrop.show_bands(strips, session.gte_projection(), camera.fov, get_viewport().get_visible_rect().size)
-		gameplay.sky.set_canvas_backdrop(not strips.is_empty())
+		sky.show_batches(built_sky)
+		gameplay.sky.set_canvas_backdrop(not strips.is_empty() or built_sky.any(func(list: Array) -> bool: return not list.is_empty()))
 	var active: bool = machine.u8(SCENE_ACTIVE) != 0
 	if active and not scene_mode:
 		_begin_scene()
@@ -1669,7 +1682,7 @@ func _keyframe() -> void:
 	var context: Dictionary = gameplay.native_context; var values := {}
 	for key: String in ["native_save_byte14", "native_save_byte15", "native_diary", "native_rankings"] + COUNTERS.keys(): values[key] = context.get(key, null)
 	var overlay = gameplay.transition_overlay
-	keyframes.append({"session": session.keyframe(), "frame_count": session.frame_count, "camera_state": camera_state.duplicate(), "flags_shadow": flags_shadow.duplicate(), "counter_shadow": counter_shadow.duplicate(), "placements": placement_states.duplicate(), "last_story": last_story, "last_committed": last_committed, "shake": shake, "pickup": [pickup_life, pickup_zenny], "context": values, "flags": (context.get("event_flags", {}) as Dictionary).duplicate(), "player": [gameplay.player.health, gameplay.player.zenny], "voice": [voice_id, voice_start], "area": area, "drawn": [built, built_world, strips], "covered": overlay.is_covered(), "additive": overlay.effect != null and bool(overlay.effect.get_shader_parameter("additive"))})
+	keyframes.append({"session": session.keyframe(), "frame_count": session.frame_count, "camera_state": camera_state.duplicate(), "flags_shadow": flags_shadow.duplicate(), "counter_shadow": counter_shadow.duplicate(), "placements": placement_states.duplicate(), "last_story": last_story, "last_committed": last_committed, "shake": shake, "pickup": [pickup_life, pickup_zenny], "context": values, "flags": (context.get("event_flags", {}) as Dictionary).duplicate(), "player": [gameplay.player.health, gameplay.player.zenny], "voice": [voice_id, voice_start], "area": area, "drawn": [built, built_world, strips, built_sky], "covered": overlay.is_covered(), "additive": overlay.effect != null and overlay.effect.get_shader_parameter("additive") == true})
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()
 func _restore_keyframe(frame: Dictionary) -> void:
 	session.restore(frame["session"])
@@ -1681,7 +1694,7 @@ func _restore_keyframe(frame: Dictionary) -> void:
 		else: context[key] = frame["context"][key]
 	context["event_flags"] = frame["flags"].duplicate()
 	gameplay.player.health = frame["player"][0]; gameplay.player.zenny = frame["player"][1]
-	built = frame["drawn"][0]; built_world = frame["drawn"][1]; strips = frame["drawn"][2]
+	built = frame["drawn"][0]; built_world = frame["drawn"][1]; strips = frame["drawn"][2]; built_sky = frame["drawn"][3]
 	start_ticks = 0; interact_pending = false; elapsed = 0.0; last_wall = 0
 	for view in views.values():
 		if is_instance_valid(view): view.control = -1
@@ -1702,5 +1715,6 @@ func _restore_keyframe(frame: Dictionary) -> void:
 		effects.show_batches(built)
 		effects.show_world(built_world, level.global_transform)
 		backdrop.show_bands(strips, session.gte_projection(), camera.fov, get_viewport().get_visible_rect().size)
+		sky.show_batches(built_sky)
 	if bool(frame["covered"]): gameplay.transition_overlay.hold(bool(frame["additive"]))
 	elif gameplay.transition_overlay.visible: gameplay.transition_overlay.clear()

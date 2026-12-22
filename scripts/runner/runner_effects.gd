@@ -20,9 +20,10 @@ var instances: Array[MeshInstance3D] = []
 var materials: Dictionary = {}
 
 
-func configure(path: String) -> void:
-	layer = 0
-	vram = FileAccess.get_file_as_bytes(path)
+## Without a path the layer only shows batches another one built.
+func configure(path: String, depth := 0) -> void:
+	layer = depth
+	if path != "": vram = FileAccess.get_file_as_bytes(path)
 	for mode in 3:
 		var canvas := Control.new()
 		canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -34,6 +35,24 @@ func configure(path: String) -> void:
 		canvas.draw.connect(_draw_mode.bind(canvas, mode))
 		add_child(canvas)
 		canvases.append(canvas)
+
+
+## The tiles of a scrolling backdrop cover the 4:3 frame; each row goes on to both sides with its own period until it fills the view.
+static func widen(packets: Array, aspect: float) -> Array:
+	var rows := {}
+	for packet: Dictionary in packets:
+		if packet["cmd"] & 0xFC == 0x64: rows.get_or_add(packet["vertices"][0].y, []).append(packet)
+	var result := packets.duplicate()
+	for row: Array in rows.values():
+		var width: float = row[0]["vertices"][3].x - row[0]["vertices"][0].x
+		if row.size() < 2 or width <= 0.0: continue
+		for side: float in [-1.0, 1.0]:
+			var edge: Dictionary = row.reduce(func(best: Dictionary, packet: Dictionary) -> Dictionary: return packet if (packet["vertices"][0].x - best["vertices"][0].x) * side > 0.0 else best)
+			while (edge["vertices"][0].x + width * (0.5 + 0.5 * side) - 160.0) * side < 120.0 * aspect:
+				var vertices: Array[Vector2] = []
+				for vertex: Vector2 in edge["vertices"]: vertices.append(vertex + Vector2(width * side, 0))
+				edge = edge.duplicate(); edge["vertices"] = vertices; result.append(edge)
+	return result
 
 
 ## Batches of the flat pictures of the 320 x 240 frame, which fills the view's height; the rest of the view is black.
