@@ -37,6 +37,10 @@ RUIN_GATE_WORDS = {0x800E825C: 0x2C42000D, 0x800E82C0: 0x0C030043, 0x800E8304: 0
 RUIN_GATE_SOURCE = "ST3CT area 2: handler 0x800E8508 state 2 (after the boss) and the initialiser at byte14 >= 13 call GAME 0x800C010C(tile, 1) on the four centre tiles (0x800E82C0..0x800E8384, 0x800E8664..0x800E8728)"
 AREA_PLACEMENT_VARIANTS[("ST3C", 2)] = [{"tile": tile, "item": "ruin gate floor", "states": 2, "runtime": "placement_state", "state_key": f"native_placement_state_ST3C_{placement}", "overlay_words": RUIN_GATE_WORDS, "source": RUIN_GATE_SOURCE} for tile, placement in (([63, 63], 25), ([64, 63], 26), ([63, 64], 21), ([64, 64], 22))]
 AREA_COLLISION_VARIANTS[("ST3C", 2)] = [{"tile": rule["tile"], "variant": 1, "predicate": {"all": [{"kind": "native_save_byte_equals", "key": rule["state_key"], "default": 0, "value": 1}]}, "overlay_words": RUIN_GATE_WORDS, "source": RUIN_GATE_SOURCE} for rule in AREA_PLACEMENT_VARIANTS[("ST3C", 2)]]
+CRACKED_WALL_WORDS = {0x800E748C: 0x240400BC, 0x800E74E0: 0x0C030043, 0x800E74E4: 0x24050001, 0x800E7624: 0x240400BC, 0x800E7678: 0x0C02FFFA, 0x800E7690: 0x240400BC}
+CRACKED_WALL_SOURCE = "ST4ET area 4: the initialiser 0x800E7454 calls GAME 0x800C010C(tile (64,68), 1) when flag 0xBC is set (0x800E74E0); the area handler 0x800E7618 sets 0xBC once GAME 0x800BFFE8 reads the tile's hit points below zero"
+AREA_PLACEMENT_VARIANTS[("ST4E", 4)] = [{"tile": [64, 68], "item": "cracked wall", "states": 2, "runtime": "placement_state", "state_key": "native_placement_state_ST4E_0", "overlay_words": CRACKED_WALL_WORDS, "source": CRACKED_WALL_SOURCE}]
+AREA_COLLISION_VARIANTS[("ST4E", 4)] = [{"tile": [64, 68], "variant": 1, "predicate": {"all": [{"kind": "native_save_byte_equals", "key": "native_placement_state_ST4E_0", "default": 0, "value": 1}]}, "overlay_words": CRACKED_WALL_WORDS, "source": CRACKED_WALL_SOURCE}]
 def check_overlay_words(overlay, words, label):
 	for address, expected in words.items():
 		actual = struct.unpack_from("<I", overlay, 48 + address - 0x800E7000)[0]

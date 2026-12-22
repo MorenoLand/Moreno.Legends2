@@ -147,6 +147,16 @@ static func _unlimit_mesh_collision(mesh: Node) -> void:
 			for item in child.get_children():
 				if item is CollisionShape3D and originals.has(item.shape): item.shape = originals[item.shape]
 	mesh.remove_meta("native_collision_limit")
+## The map's collapsed quads leave zero-area triangles; the capsule's depenetration against one cancels its motion, so collision shapes are built without them.
+static func solid_faces(faces: PackedVector3Array) -> PackedVector3Array:
+	var kept := PackedVector3Array()
+	for index in range(0, faces.size() - 2, 3):
+		if (faces[index + 1] - faces[index]).cross(faces[index + 2] - faces[index]).length_squared() > 1e-12: kept.append(faces[index]); kept.append(faces[index + 1]); kept.append(faces[index + 2])
+	return kept
+static func trimesh(mesh: Mesh) -> ConcavePolygonShape3D:
+	var faces := solid_faces(mesh.get_faces())
+	if faces.is_empty(): return null
+	var shape := ConcavePolygonShape3D.new(); shape.set_faces(faces); return shape
 ## The player collision shape of a mesh node limited to its placement's records (see _limit_mesh_collision); null when no face lies inside one. Other shapes pass through.
 static func filter_shape(mesh: Node, shape: Shape3D) -> Shape3D:
 	if not mesh.has_meta("native_collision_limit"): return shape

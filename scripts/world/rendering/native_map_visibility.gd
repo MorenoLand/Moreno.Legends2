@@ -15,23 +15,24 @@ func configure(map_root: Node3D, profile: Dictionary) -> void:
 	source = map_root; parameters = profile
 	if trig.is_empty(): trig = JSON.parse_string(FileAccess.get_file_as_string("res://assets/levels/visibility_math.json"))["trig4096"]
 	var pixels := PackedByteArray(); pixels.resize(128 * 128); texture = ImageTexture.create_from_image(Image.create_from_data(128, 128, false, Image.FORMAT_L8, pixels))
-	for mesh: MeshInstance3D in source.find_children("*", "MeshInstance3D", true, false):
-		if mesh.mesh == null or (mesh.name != "terrain" and not str(mesh.name).begins_with("placement_")): continue
-		var placement := int(str(mesh.name).get_slice("_", 1)) if mesh.name != "terrain" else -1
-		var palette: Dictionary = parameters.get("palette_fog", {})
-		if palette.get("enabled", false):
-			var disabled: Array = []
-			for cell: Array in palette.get("terrain_disabled_cells", []): disabled.append(Vector2i(int(cell[0]), int(cell[1])))
-			mesh.mesh = _quad_mesh(mesh.mesh, placement < 0, disabled)
-		for surface in mesh.mesh.get_surface_count():
-			var material := mesh.get_active_material(surface) as ShaderMaterial
-			if material == null: continue
-			if palette.get("enabled", false) and palette["atlases"].has(material.resource_name):
-				var atlas_path: String = str(palette["directory"]).path_join(str(palette["atlases"][material.resource_name])); var table := PackedInt32Array(); var variants := PackedInt32Array(palette["variants"])
-				for offset: int in palette["offsets"]: table.append(variants.find(offset))
-				material.set_shader_parameter("native_palette_enabled", true); material.set_shader_parameter("native_palette_atlas", load(atlas_path)); material.set_shader_parameter("native_palette_layers", palette["variants"].size()); material.set_shader_parameter("native_palette_offsets", table); material.set_shader_parameter("native_palette_bucket_shift", int(palette["bucket_shift"])); material.set_shader_parameter("native_depth_cue_shift", int(parameters["depth_shift"]))
-			material.set_shader_parameter("native_map_cells", texture); material.set_shader_parameter("native_map_world_to_local", source.global_transform.affine_inverse()); material.set_shader_parameter("native_map_terrain", placement < 0); surfaces.append({"mesh": mesh, "surface": surface, "placement": placement, "cells": _placement_cells(placement)}); last_materials.append(material); last_visible.append(-1)
+	for mesh: MeshInstance3D in source.find_children("*", "MeshInstance3D", true, false): _register(mesh)
 	_process(0.0)
+func _register(mesh: MeshInstance3D) -> void:
+	if mesh.mesh == null or (mesh.name != "terrain" and not str(mesh.name).begins_with("placement_")): return
+	var placement := int(str(mesh.name).get_slice("_", 1)) if mesh.name != "terrain" else -1
+	var palette: Dictionary = parameters.get("palette_fog", {})
+	if palette.get("enabled", false):
+		var disabled: Array = []
+		for cell: Array in palette.get("terrain_disabled_cells", []): disabled.append(Vector2i(int(cell[0]), int(cell[1])))
+		mesh.mesh = _quad_mesh(mesh.mesh, placement < 0, disabled)
+	for surface in mesh.mesh.get_surface_count():
+		var material := mesh.get_active_material(surface) as ShaderMaterial
+		if material == null: continue
+		if palette.get("enabled", false) and palette["atlases"].has(material.resource_name):
+			var atlas_path: String = str(palette["directory"]).path_join(str(palette["atlases"][material.resource_name])); var table := PackedInt32Array(); var variants := PackedInt32Array(palette["variants"])
+			for offset: int in palette["offsets"]: table.append(variants.find(offset))
+			material.set_shader_parameter("native_palette_enabled", true); material.set_shader_parameter("native_palette_atlas", load(atlas_path)); material.set_shader_parameter("native_palette_layers", palette["variants"].size()); material.set_shader_parameter("native_palette_offsets", table); material.set_shader_parameter("native_palette_bucket_shift", int(palette["bucket_shift"])); material.set_shader_parameter("native_depth_cue_shift", int(parameters["depth_shift"]))
+		material.set_shader_parameter("native_map_cells", texture); material.set_shader_parameter("native_map_world_to_local", source.global_transform.affine_inverse()); material.set_shader_parameter("native_map_terrain", placement < 0); surfaces.append({"mesh": mesh, "surface": surface, "placement": placement, "cells": _placement_cells(placement), "resource": mesh.mesh}); last_materials.append(material); last_visible.append(-1)
 func _process(_delta: float) -> void:
 	if not is_instance_valid(source) or not source.is_visible_in_tree(): return
 	var camera := get_viewport().get_camera_3d()
@@ -55,6 +56,7 @@ func _process(_delta: float) -> void:
 	var world := source.global_transform; var world_changed: bool = world != last_world; var cells_changed: bool = pixels != last_pixels
 	if cells_changed: last_pixels = pixels; texture.update(Image.create_from_data(128, 128, false, Image.FORMAT_L8, pixels))
 	if world_changed: last_world = world
+	_refresh_swapped()
 	for index in surfaces.size():
 		var entry: Dictionary = surfaces[index]; var mesh := entry["mesh"] as MeshInstance3D
 		if not is_instance_valid(mesh): continue
@@ -69,6 +71,15 @@ func _process(_delta: float) -> void:
 			for cell: int in entry["cells"]:
 				if pixels[cell] != 0: visible = true; break
 		if int(visible) != last_visible[index]: last_visible[index] = int(visible); material.set_shader_parameter("native_map_placement_visible", visible)
+## A placement that changed state carries another mesh, with its own surfaces and materials.
+func _refresh_swapped() -> void:
+	var swapped: Array[MeshInstance3D] = []
+	for entry: Dictionary in surfaces:
+		if is_instance_valid(entry["mesh"]) and entry["mesh"].mesh != entry["resource"] and not entry["mesh"] in swapped: swapped.append(entry["mesh"])
+	for mesh in swapped:
+		for index in range(surfaces.size() - 1, -1, -1):
+			if surfaces[index]["mesh"] == mesh: surfaces.remove_at(index); last_materials.remove_at(index); last_visible.remove_at(index)
+		_register(mesh)
 func _placement_cells(placement: int) -> PackedInt32Array:
 	var cells := PackedInt32Array()
 	for point: Array in parameters["visibility"]["placement_cells"].get(str(placement), []):

@@ -56,9 +56,9 @@ func prepare_stage_async(stage: String) -> bool:
 	var holder := {}
 	if OS.has_feature("nothreads"): _parse_bank(path, holder)
 	else:
-		var task := WorkerThreadPool.add_task(_parse_bank.bind(path, holder))
+		var task := AssetStore.add_task(_parse_bank.bind(path, holder))
 		while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
-		WorkerThreadPool.wait_for_task_completion(task)
+		AssetStore.wait_task(task)
 	if catalog["banks"].has(stage): return true
 	if not holder.get("bank") is Dictionary: catalog["missing"][stage] = true; return false
 	catalog["banks"][stage] = holder["bank"]; catalog["entries"][stage] = holder["indexed"]; return true

@@ -337,11 +337,13 @@ func _prepare_area(transition: bool = false) -> bool:
 		var box: AABB = mesh_node.global_transform * mesh_node.get_aabb()
 		bounds = box if first else bounds.merge(box)
 		first = false
+		var solid := preload("res://scripts/world/core/native_floor.gd").trimesh(mesh_node.mesh)
+		if solid == null: continue
 		var body := StaticBody3D.new()
 		body.collision_layer = 1
 		body.collision_mask = 0
 		var shape := CollisionShape3D.new()
-		shape.shape = mesh_node.mesh.create_trimesh_shape()
+		shape.shape = solid
 		body.add_child(shape)
 		mesh_node.add_child(body)
 		var camera_body := StaticBody3D.new()

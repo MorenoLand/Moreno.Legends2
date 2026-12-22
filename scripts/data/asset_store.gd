@@ -22,17 +22,24 @@ var blocking_title := DEFAULT_TITLE
 var screen: Control
 var layer: CanvasLayer
 var pending_loads: Dictionary = {}
+var pending_tasks: Dictionary = {}
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	ResourceLoader.add_resource_format_loader(RuntimeLoader.new(), true)
 	request = HTTPRequest.new(); request.timeout = 0.0; request.download_chunk_size = 4194304; add_child(request)
 	if OS.has_feature("web"): base_url = str(JavaScriptBridge.eval("new URL('.', window.location.href).href"))
+func add_task(job: Callable) -> int:
+	var task := WorkerThreadPool.add_task(job); pending_tasks[task] = true
+	return task
+func wait_task(task: int) -> void:
+	if pending_tasks.erase(task): WorkerThreadPool.wait_for_task_completion(task)
 func request_threaded(path: String, type: String) -> Error:
 	var error := ResourceLoader.load_threaded_request(path, type, true, ResourceLoader.CACHE_MODE_REUSE)
 	if error == OK: pending_loads[path] = true
 	return error
-# An autoload leaves the tree last, so this runs once at shutdown: collect loads still in flight while the format loader is registered, then drop the loaded scenes.
+# An autoload leaves the tree last, so this runs once at shutdown: collect tasks and loads still in flight while the format loader is registered, then drop the loaded scenes.
 func _exit_tree() -> void:
+	for task: int in pending_tasks.keys(): wait_task(task)
 	for path: String in pending_loads:
 		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: ResourceLoader.load_threaded_get(path)
 	RuntimeLoader.release()

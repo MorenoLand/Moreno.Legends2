@@ -375,9 +375,9 @@ static func _json_job(path: String, holder: Dictionary) -> void: holder["value"]
 func read_json_threaded(path: String) -> Variant:
 	if not FileAccess.file_exists(path): return null
 	if OS.has_feature("nothreads"): return JSON.parse_string(FileAccess.get_file_as_string(path))
-	var holder := {}; var task := WorkerThreadPool.add_task(_json_job.bind(path, holder))
+	var holder := {}; var task := AssetStore.add_task(_json_job.bind(path, holder))
 	while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
-	WorkerThreadPool.wait_for_task_completion(task)
+	AssetStore.wait_task(task)
 	return holder.get("value")
 var scene_inflight: Dictionary = {}
 func _threaded_scene(path: String) -> PackedScene:
@@ -994,7 +994,7 @@ static func _triangle_key(a: Variant, b: Variant, c: Variant) -> String:
 	keys.sort(); return "%s|%s|%s" % [keys[0], keys[1], keys[2]]
 static func _as_vector3(value: Variant) -> Vector3: return value if value is Vector3 else Vector3(float(value[0]), float(value[1]), float(value[2]))
 func _add_collision(mesh_node: MeshInstance3D, mesh: Mesh, layers: Array[int] = [1, 4]) -> void:
-	var geometry := mesh.create_trimesh_shape()
+	var geometry := preload("res://scripts/world/core/native_floor.gd").trimesh(mesh)
 	if geometry == null: return
 	for layer: int in layers:
 		var body := StaticBody3D.new(); body.name = "RoomCollision_%d" % layer; body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = geometry.duplicate() if layer == 4 else geometry
@@ -1124,7 +1124,7 @@ func _shape_variants(room_key: String, node_name: String, mesh: Mesh, signature:
 	return camera_shape_cache[cache_key]
 func _finish_variant(variants: Dictionary) -> void:
 	if not variants.has("task"): return
-	if int(variants["task"]) >= 0: WorkerThreadPool.wait_for_task_completion(int(variants["task"]))
+	if int(variants["task"]) >= 0: AssetStore.wait_task(int(variants["task"]))
 	var vertices: PackedVector3Array = variants["holder"].get("vertices", PackedVector3Array()); var geometry: ConcavePolygonShape3D
 	if not vertices.is_empty(): geometry = ConcavePolygonShape3D.new(); geometry.set_faces(vertices)
 	if geometry != null: geometry.backface_collision = true
@@ -1142,7 +1142,7 @@ func _room_shape(room_key: String, node: MeshInstance3D, state: Dictionary = {})
 	if variants.has("shape"): return variants["shape"]
 	var clips: Array = state["clips"]
 	var geometry: ConcavePolygonShape3D
-	if clips.is_empty(): geometry = node.mesh.create_trimesh_shape() as ConcavePolygonShape3D
+	if clips.is_empty(): geometry = preload("res://scripts/world/core/native_floor.gd").trimesh(node.mesh)
 	else:
 		var vertices := _clip_room_faces(node.mesh.get_faces(), node.global_transform, clips)
 		if not vertices.is_empty(): geometry = ConcavePolygonShape3D.new(); geometry.set_faces(vertices)
@@ -1155,6 +1155,7 @@ func _room_shape(room_key: String, node: MeshInstance3D, state: Dictionary = {})
 static func _clip_room_faces(faces: PackedVector3Array, transform: Transform3D, clips: Array, camera: bool = false) -> PackedVector3Array:
 	var vertices := PackedVector3Array()
 	var inverse := transform.affine_inverse()
+	faces = preload("res://scripts/world/core/native_floor.gd").solid_faces(faces)
 	for index in range(0, faces.size(), 3):
 		var polygon: Array[Vector3] = [transform * faces[index], transform * faces[index + 1], transform * faces[index + 2]]
 		var polygons: Array = [polygon]
@@ -1187,8 +1188,8 @@ func _add_floor_support(room_key: String, portal: Dictionary, neighbor_is_source
 	if vertices.is_empty(): return
 	var arrays: Array = []; arrays.resize(Mesh.ARRAY_MAX); arrays[Mesh.ARRAY_VERTEX] = vertices; var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	for layer in [1, 4]:
-		var body := StaticBody3D.new(); body.name = "RoomFloorSupport_%s_%d" % [room_key.replace(":", "_"), layer]; body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = mesh.create_trimesh_shape()
-		if layer == 4: (shape.shape as ConcavePolygonShape3D).backface_collision = true
+		var body := StaticBody3D.new(); body.name = "RoomFloorSupport_%s_%d" % [room_key.replace(":", "_"), layer]; body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = preload("res://scripts/world/core/native_floor.gd").trimesh(mesh)
+		if layer == 4 and shape.shape != null: (shape.shape as ConcavePolygonShape3D).backface_collision = true
 		body.add_child(shape); add_child(body); floor_supports[_mesh_key(room_key, _portal_key(portal)) + ":" + str(layer)] = body
 func _floor_support_node(room_key: String, mesh_node: MeshInstance3D, mesh: Mesh, axis: int, plane: float, outward: float) -> PackedVector3Array:
 	var cache_key := _mesh_key(room_key, str(mesh_node.name)) + "|" + str(mesh.get_instance_id()) + "|%d|%s|%s|%s" % [axis, plane, outward, body_radius]
@@ -1235,7 +1236,7 @@ func _evict_unused() -> void:
 func _collision_shape(room_key: String, node_name: String, mesh: Mesh, back: bool) -> Shape3D:
 	var shape_key := _mesh_key(room_key, node_name) + "|" + str(mesh.get_instance_id()) + ("|back" if back else "|plain")
 	if not collision_shape_cache.has(shape_key):
-		var shape := mesh.create_trimesh_shape()
+		var shape := preload("res://scripts/world/core/native_floor.gd").trimesh(mesh)
 		if back and shape is ConcavePolygonShape3D: (shape as ConcavePolygonShape3D).backface_collision = true
 		collision_shape_cache[shape_key] = shape
 	return collision_shape_cache[shape_key]
@@ -1319,7 +1320,7 @@ func _prep_node(room_key: String, node_name: String, active: bool, state: Dictio
 	if variants.has("shape") or variants.has("task"): return
 	var holder := {}; variants["holder"] = holder; variants["task"] = -1
 	if OS.has_feature("nothreads"): _clip_job(mesh.get_faces(), node.global_transform, state["clips"], holder)
-	else: variants["task"] = WorkerThreadPool.add_task(_clip_job.bind(mesh.get_faces(), node.global_transform, state["clips"], holder))
+	else: variants["task"] = AssetStore.add_task(_clip_job.bind(mesh.get_faces(), node.global_transform, state["clips"], holder))
 	prep_pending.append({"variants": variants, "player": active})
 static func _clip_job(faces: PackedVector3Array, transform: Transform3D, clips: Array, holder: Dictionary) -> void:
 	holder["vertices"] = _clip_room_faces(faces, transform, clips)
