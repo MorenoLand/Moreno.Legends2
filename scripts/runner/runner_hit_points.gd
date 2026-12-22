@@ -1,10 +1,13 @@
 extends RefCounted
-## Hit targets of the bosses that register their hit words in the joint pool (SLES 0x8003EDEC): one body for every point or segment the original registered this frame, at its position and radius.
+## Hit targets of the bosses that register their hit words in the joint pool (SLES 0x8003EDEC) and of the objects that keep them in their own record without a body the view can stand for (the turrets of ST13, class 38: +0x15C and +0x164): one body for every point or segment the original registered this frame, at its position and radius.
 
 const Machine := preload("res://scripts/runner/mips_machine.gd")
 const View := preload("res://scripts/runner/runner_actor_view.gd")
 const Target := preload("res://scripts/runner/runner_barriers.gd").Target
 const POOL_END := View.JOINT_POOL + 32 * View.JOINT_STRIDE
+const OBJECTS := 0x8007A140
+const OBJECT_STRIDE := 0x16C
+const OBJECT_COUNT := 24
 
 var targets: Dictionary = {}
 ## The bodies of the last tick for the hose: hit word address and capsule in stage space, and the hit words water has reached since.
@@ -46,14 +49,21 @@ func flush(machine: Machine) -> void:
 		target.flags = 0
 
 
-## `handled` holds the hit words the actor views already write.
+## Whether the word belongs to the joint pool or to an object whose view takes no hits itself.
+static func _served(owner: int, handled: Dictionary) -> bool:
+	if owner >= View.JOINT_POOL and owner < POOL_END: return not handled.has(owner)
+	var slot := (owner - OBJECTS) / OBJECT_STRIDE
+	return owner >= OBJECTS and slot < OBJECT_COUNT and not handled.has(OBJECTS + slot * OBJECT_STRIDE)
+
+
+## `handled` holds the hit words the actor views already write and the objects of those views.
 func sync(level: Node3D, points: Array, handled: Dictionary) -> void:
 	var live := {}; var count := {}
 	capsules.clear()
 	for point: Dictionary in points:
 		var owner: int = point["owner"]
 		capsules.append({"owner": owner, "start": Vector3(-point["start"].x, -point["start"].y, point["start"].z) / 256.0, "end": Vector3(-point["end"].x, -point["end"].y, point["end"].z) / 256.0, "radius": float(point["radius"]) / 256.0})
-		if owner < View.JOINT_POOL or owner >= POOL_END or handled.has(owner): continue
+		if not _served(owner, handled): continue
 		count[owner] = int(count.get(owner, 0)) + 1
 		var key := "%x:%d" % [owner, count[owner]]; live[key] = true
 		var target: Target = targets.get(key)

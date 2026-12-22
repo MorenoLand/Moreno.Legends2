@@ -151,6 +151,9 @@ var rankings_shadow: Array = []
 var race_clock: Control
 var race_clock_window := -1
 var hold_released := false
+var hold_escaped := false
+var hold_counting := false
+var hold_gripped := false
 var defended: Array = []
 var statue: Array = []
 var first_place := 0
@@ -281,6 +284,7 @@ func _loaded(opened := true) -> void:
 	add_child(backdrop)
 	backdrop.configure()
 	session.hle.bridge.grab_handler = Callable(self, "_grab")
+	session.hle.bridge.hold_handler = Callable(self, "_hold")
 	gameplay.player.hold_ended.connect(_hold_ended)
 	port_classes = manifest["attach"]["port_classes"]
 	lift_classes = manifest["attach"].get("lift_classes", [])
@@ -626,6 +630,7 @@ func _tick(batch := 1) -> void:
 		if not gameplay.player.begin_hold(grab_view, {}):
 			machine.put8(PLAYER + 9, 0)
 		grab_view = null
+	_sync_hold(machine)
 	own_request = false
 	if machine.u8(REQUEST) != 0 and not allow_request:
 		machine.put8(REQUEST, 0)
@@ -907,7 +912,9 @@ func _bridge_segments() -> void:
 func _sync_hit_points() -> void:
 	var bridge = session.hle.bridge; var handled := {}
 	for view in views.values():
-		if is_instance_valid(view) and view.hittable and not view.passive: handled[view.hit_target()] = true
+		if is_instance_valid(view) and view.hittable and not view.passive:
+			handled[view.hit_target()] = true
+			handled[view.address] = true
 	hit_points.sync(level, bridge.points if bridge.points_frame == bridge.frame else [], handled)
 
 func _port_camera() -> void:
@@ -1063,7 +1070,7 @@ func _sync_player_out() -> void:
 	gameplay.player.global_position = level.to_global(point)
 	gameplay.player.player_model.rotation.y = -float(machine.s16(PLAYER + 0x2A) & 4095) * TAU / 4096.0
 
-func _grab(actor: int, reach: int, _mode: int) -> int:
+func _grab(actor: int, reach: int, mode: int) -> int:
 	var machine: Machine = session.machine
 	var view = views.get(actor)
 	if view == null or not is_instance_valid(view) or gameplay.player.holder != null:
@@ -1072,11 +1079,35 @@ func _grab(actor: int, reach: int, _mode: int) -> int:
 		if absi(machine.s16(actor + offset) - machine.s16(PLAYER + offset)) > reach:
 			return 0
 	grab_view = view
+	hold_counting = false
+	hold_escaped = false
 	machine.put8(PLAYER + 9, 0x11)
+	machine.put16(PLAYER + 0xA, 0 if mode != 0 else 3)
 	return 1
 
-func _hold_ended(_holder: Node3D, _escaped: bool) -> void:
+## Runs on the frame's thread, so the player node is only touched in _sync_hold.
+func _hold(counter: int) -> int:
+	if hold_escaped:
+		hold_escaped = false
+		if counter != 0: session.machine.put16(counter, 0)
+		return 1
+	hold_counting = hold_counting or counter != 0 and session.machine.s16(counter) > 0
+	return 0
+
+## The enemy moves the player on from the seizing clip (substate, +0xA) and starts the struggle by handing its counter to GAME 0x800D008C.
+func _sync_hold(machine: Machine) -> void:
+	var player: Node3D = gameplay.player
+	if player.holder == null: return
+	if not hold_gripped and machine.u8(PLAYER + 0xA) != 0:
+		hold_gripped = true
+		player.hold_grip()
+	if hold_counting and not player.hold_armed: player.hold_arm()
+
+func _hold_ended(_holder: Node3D, escaped: bool) -> void:
 	hold_released = true
+	hold_escaped = escaped
+	hold_counting = false
+	hold_gripped = false
 
 func _forward_hits() -> void:
 	var machine: Machine = session.machine

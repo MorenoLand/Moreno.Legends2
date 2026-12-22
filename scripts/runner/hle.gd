@@ -165,9 +165,9 @@ func h_800CFF88() -> void:
 	R[2] = int(bridge.grab_handler.call(R[4] & 0xFFFFFFFF, R[5], R[6])) if bridge.grab_handler.is_valid() else 0
 
 
-## GAME 0x800D008C: the per-tick hold update (position copy, mash counter, health drain); the port's hold runs it.
+## GAME 0x800D008C(actor, counter, marker): the per-tick hold update (position copy, mash counter); the port's hold runs it. A counter means the player may struggle now; returns 1 on the tick he has freed himself.
 func h_800D008C() -> void:
-	pass
+	R[2] = int(bridge.hold_handler.call(R[5] & 0xFFFFFFFF)) if bridge.hold_handler.is_valid() else 0
 
 
 ## GAME 0x800C0B0C(scene): starts a scene unless the port plays that scene from its own contract.
