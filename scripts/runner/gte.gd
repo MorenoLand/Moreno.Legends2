@@ -1,5 +1,5 @@
 extends RefCounted
-## PlayStation Geometry Transformation Engine (COP2) as used by the translated original code: RTPS, RTPT, MVMVA, NCLIP, OP, SQR, AVSZ3/4, GPF and GPL.
+## PlayStation Geometry Transformation Engine (COP2) as used by the translated original code: RTPS, RTPT, MVMVA, NCLIP, OP, DPCS, SQR, AVSZ3/4, GPF and GPL.
 
 const FLAG_ERROR_MASK := 0x7F87E000
 
@@ -345,6 +345,15 @@ func _execute(command: int) -> void:
 			d[9] = _clamp_ir(1, a, lm)
 			d[10] = _clamp_ir(2, b, lm)
 			d[11] = _clamp_ir(3, e, lm)
+		0x10:
+			var cue := s16(d[8])
+			for i in 3:
+				var base := ((d[6] >> (8 * i)) & 0xFF) << 16
+				var toward := _clamp_ir(i + 1, _mac(i + 1, (c[21 + i] << 12) - base) >> (12 * sf), false)
+				d[25 + i] = _mac(i + 1, base + toward * cue) >> (12 * sf)
+			for i in 3:
+				d[9 + i] = _clamp_ir(i + 1, d[25 + i], lm)
+			_push_color()
 		0x28:
 			var shift2 := 12 * sf
 			for i in 3:
