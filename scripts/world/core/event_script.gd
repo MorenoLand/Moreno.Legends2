@@ -17,6 +17,7 @@ var entries: Dictionary = {}
 var native_context: Dictionary = {}
 var active_program_stage := ""
 var active_program_index := -1
+var service_menu := -1  # the save-point menu message the last program handed over to, or -1
 var active_source_actor: Node3D
 var active_page_commands: Array = []
 var active_tail_commands: Array[Dictionary] = []
@@ -135,12 +136,13 @@ func _present_entry(stage: String, index: int, source_address: String, source_ac
 	prepare_stage(stage)
 	if dialogue == null or not entries.has(stage) or not entries[stage].has(index) or bool(dialogue.get("active")): return false
 	if source_address != "": source_call_started.emit(stage, source_address, index)
-	active_program_stage = stage; active_program_index = index; active_source_actor = source_actor; active_window_state = {"window": window, "flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}; var program_index := index; var program_offset := -1; var continuation := false; var choice_cancelled := false
+	service_menu = -1; active_program_stage = stage; active_program_index = index; active_source_actor = source_actor; active_window_state = {"window": window, "flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}; var program_index := index; var program_offset := -1; var continuation := false; var choice_cancelled := false
 	for _step in range(128):
 		var resolved := _resolve_program(stage, program_index, active_window_state, program_offset)
 		if not bool(resolved.get("supported", false)):
 			if continuation and dialogue.has_method("finish_native_message"): dialogue.finish_native_message()
 			push_error("Native message %s:%02X has an unresolved native command path" % [stage, index]); active_program_stage = ""; active_program_index = -1; active_source_actor = null; active_page_commands.clear(); active_tail_commands.clear(); active_window_state.clear(); return false
+		service_menu = int(resolved.get("service_menu", -1))
 		if resolved.has("open_message"):
 			if continuation and dialogue.has_method("finish_native_message"): dialogue.finish_native_message()
 			var outer_state := active_window_state.duplicate(true)
@@ -192,7 +194,7 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 	if window_state.is_empty(): window_state = {"flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}
 	prepare_stage(stage)
 	if not entries.has(stage): return {"supported": false}
-	var pages: Array[String] = []; var page_speeds: Array[Array] = []; var page_wait_updates: Array[int] = []; var page_choices: Array[Dictionary] = []; var page_commands: Array = []; var current_page_commands: Array[Dictionary] = []; var tail_commands: Array[Dictionary] = []; var visited := {}; var simulated_context: Dictionary = native_context.duplicate(true); var message_index := initial_index; var start_offset := initial_offset; var page_text := ""; var page_speed := int(window_state.get("text_speed", 2)); var page_speed_counts: Array[int] = []; var choice_text_offsets := {}; var nested_windows := {}
+	var service := -1; var pages: Array[String] = []; var page_speeds: Array[Array] = []; var page_wait_updates: Array[int] = []; var page_choices: Array[Dictionary] = []; var page_commands: Array = []; var current_page_commands: Array[Dictionary] = []; var tail_commands: Array[Dictionary] = []; var visited := {}; var simulated_context: Dictionary = native_context.duplicate(true); var message_index := initial_index; var start_offset := initial_offset; var page_text := ""; var page_speed := int(window_state.get("text_speed", 2)); var page_speed_counts: Array[int] = []; var choice_text_offsets := {}; var nested_windows := {}
 	for _step in range(128):
 		if visited.has(message_index) or not entries[stage].has(message_index): return {"supported": false}
 		visited[message_index] = true; var entry: Dictionary = entries[stage][message_index]; var trace: Dictionary = entry.get("program_trace", {}); var runs: Array = entry.get("text_runs", trace.get("text_runs", entry.get("text_blocks", trace.get("display_text_runs", [])))); var commands: Array = entry.get("native_commands", trace.get("commands", [])); var events: Array[Dictionary] = []; var order := 0
@@ -371,12 +373,12 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 			if opcode == 0x0E and target == message_index: break  # a jump to itself after a wait (ST4A message 0x2D) is the original's idle loop: the program ends here and the commands before it stay
 			if opcode in [0x0E, 0x11, 0x16, 0x28, 0x2A, 0x3F, 0x41, 0x42, 0x47] and target >= 0:
 				if opcode == 0x11: visited.clear()  # a choice resumes mid-message, so "Yes" may redirect back to the message it resumed (ST4A 0x18, 0x1E: go over it again); the next choice returns before a loop can repeat
-				if _is_service_menu(stage, target): break
+				if _is_service_menu(stage, target): service = target; break
 				message_index = target; start_offset = -1; redirected = true; break
 		if redirected: continue
 		if not page_text.strip_edges().is_empty(): pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(0); page_choices.append({}); page_commands.append(current_page_commands)
 		elif not current_page_commands.is_empty(): tail_commands = current_page_commands
-		return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
+		return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows, "service_menu": service}
 	return {"supported": false}
 # FB 23 (SLES 0x8004D5B8): 50 Hz frames in the upper bits and the hundredths digit in the low four; a negative time is dashes.
 static func race_time(value: int, race: bool) -> String:

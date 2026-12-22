@@ -1381,6 +1381,7 @@ func _message(window: int, bank: int, index: int) -> void:
 		await get_tree().physics_frame
 	if gameplay.event_script.can_play_bound_message(stage, "0x%08X" % (bank & 0xFFFFFFFF), index):
 		await gameplay.event_script.play_bound_message(stage, "0x%08X" % (bank & 0xFFFFFFFF), index, "runner", null, window)
+		if gameplay.event_script.service_menu >= 0: await _data_menu("0x%08X" % (bank & 0xFFFFFFFF), gameplay.event_script.service_menu)
 	else:
 		push_error("Runner: message %d of bank 0x%08X has no page" % [index, bank & 0xFFFFFFFF])
 	var name: Array = gameplay.dialogue_box.entered_name
@@ -1389,6 +1390,15 @@ func _message(window: int, bank: int, index: int) -> void:
 		session.machine.put16(RANKINGS + int(name[0]) * 12 + 6, 0xFF)
 		gameplay.dialogue_box.entered_name = []
 	closing.append(window)
+
+## The greeting of an original Data (class 1 of the NPC pool) hands over to the save-point menu, which the port runs; Data waits for its window, the player stands still.
+func _data_menu(bank: String, menu: int) -> void:
+	var data: Node3D
+	for actor: int in session.actor_slots():
+		if session.machine.u8(actor + 4) == 1 and is_instance_valid(views.get(actor)): data = views[actor]
+	var moving: bool = gameplay.player.is_physics_processing(); gameplay.player.set_physics_process(false)
+	await gameplay._run_data_menu(data, stage, bank, "runner", menu + 3)
+	if is_instance_valid(gameplay): gameplay.player.set_physics_process(moving)
 
 ## Message 20 of a circuit is not a text to read but the running clock: its window stays up beside the race until the stage closes it.
 func _show_race_clock(window: int, index: int, record: int) -> bool:
