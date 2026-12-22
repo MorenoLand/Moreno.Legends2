@@ -52,6 +52,9 @@ const LOOP_TITLE := 2
 const FLAG_BYTES := 256
 ## Saved halfwords of the game block the dialogue adds to (event_script opcode 0x37 modes 1 and 2: the Pokte donation total spent by ST25's rebuild handler) and the context keys that mirror them; +0x1C is the cleared difficulty the ending's results (ST54 0x800EF314) store.
 const COUNTERS := {"native_save_word1C": 0x8009C804, "native_save_word78": 0x8009C860, "native_save_word7A": 0x8009C862, "native_word118": 0x8009C900}  # +0x118: the work word a stage leaves to the next one (ST0E keeps the train's health there between the two halves of its battle)
+## Roll's diary entries (0xFF free): the original appends them at an area start inside the runner (SLES 0x80051710), the port at its own area changes.
+const DIARY := 0x8009C874
+const DIARY_SLOTS := 32
 const NATIVE_HZ := 25.0
 const CAMERA_DISTANCE := 1024
 const DOORS := [0x161, 0x261, 0x361]
@@ -87,6 +90,7 @@ var views: Dictionary = {}
 var elapsed := 0.0
 var flags_shadow := PackedByteArray()
 var counter_shadow := {}
+var diary_shadow: Array = []
 var placement_states := {}
 var scene_mode := false
 var scene_camera: Camera3D
@@ -1033,6 +1037,10 @@ func _sync_flags_in() -> void:
 		if value != int(counter_shadow.get(key, 0)):
 			session.machine.put16(COUNTERS[key], value)
 			counter_shadow[key] = value
+	var diary: Array = gameplay.native_context.get("native_diary", [])
+	if diary != diary_shadow:
+		diary_shadow = diary.duplicate()
+		for slot in DIARY_SLOTS: session.machine.put8(DIARY + slot, int(diary[slot]) if slot < diary.size() else 0xFF)
 	var flags: Dictionary = gameplay.native_context.get("event_flags", {})
 	var seen := {}
 	for key in flags:
@@ -1080,6 +1088,14 @@ func _sync_flags_out() -> void:
 				flags[id] = now[index] & (1 << bit) != 0
 	gameplay.native_context["event_flags"] = flags
 	flags_shadow = now
+	var diary := []
+	for slot in DIARY_SLOTS:
+		var entry: int = session.machine.u8(DIARY + slot)
+		if entry == 0xFF: break
+		diary.append(entry)
+	if diary != diary_shadow:
+		diary_shadow = diary
+		gameplay.native_context["native_diary"] = diary.duplicate()
 
 ## Placements with several runtime states (the Pokte houses: the rebuild handler and the Krabbe fight write the state byte): the port shows the state's model and collision, and mirrors it into the context key the door and floor predicates read.
 func _sync_placements() -> void:
@@ -1441,7 +1457,7 @@ func _quiet() -> bool:
 	return not (busy or finished or opening) and bridge.windows.is_empty() and bridge.log.is_empty() and closing.is_empty() and not bool(gameplay.dialogue_box.get("active")) and gameplay.transition_overlay.is_idle() and not gameplay.voice_loading and requested_area < 0 and pending_area < 0 and arrival_hold == 0 and grab_view == null and start_ticks == 0 and pending_shots.is_empty()
 func _keyframe() -> void:
 	var context: Dictionary = gameplay.native_context; var values := {}
-	for key: String in ["native_save_byte14", "native_save_byte15"] + COUNTERS.keys(): values[key] = context.get(key, null)
+	for key: String in ["native_save_byte14", "native_save_byte15", "native_diary"] + COUNTERS.keys(): values[key] = context.get(key, null)
 	var overlay = gameplay.transition_overlay
 	keyframes.append({"session": session.keyframe(), "frame_count": session.frame_count, "camera_state": camera_state.duplicate(), "flags_shadow": flags_shadow.duplicate(), "counter_shadow": counter_shadow.duplicate(), "placements": placement_states.duplicate(), "last_story": last_story, "last_committed": last_committed, "shake": shake, "pickup": [pickup_life, pickup_zenny], "context": values, "flags": (context.get("event_flags", {}) as Dictionary).duplicate(), "player": [gameplay.player.health, gameplay.player.zenny], "voice": [voice_id, voice_start], "area": area, "drawn": [built, built_world, strips], "covered": overlay.is_covered(), "additive": overlay.effect != null and bool(overlay.effect.get_shader_parameter("additive"))})
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()

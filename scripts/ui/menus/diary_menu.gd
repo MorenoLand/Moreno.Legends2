@@ -21,7 +21,7 @@ static func open(gameplay: Node) -> void:
 	await menu.read_diary(gameplay)
 	if is_instance_valid(menu): menu.queue_free()
 static func unlock(context: Dictionary) -> void:
-	var flags: Dictionary = context.get("event_flags", {}); var entries: Array = context.get("native_diary", []); var story := int(context.get("native_save_byte14", 0))
+	var flags: Dictionary = context.get("event_flags", {}); var entries: Array = context.get("native_diary", []).duplicate(); var story := int(context.get("native_save_byte14", 0))
 	var event := func(id: int) -> bool: return bool(flags.get(id, flags.get(str(id), false)))
 	var add := func(slot: int, code: int) -> void:
 		if event.call(FIRST_FLAG + slot) or entries.size() >= SLOTS: return

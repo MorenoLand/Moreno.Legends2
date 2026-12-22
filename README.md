@@ -19,7 +19,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Sulphur-Bottom opening | ST02 | 2 | Port scripts only | Yes | - |
 | Flutter opening | ST03 | 4 | Port scripts only | Yes | - |
 | Flutter | ST04, ST05, ST06, ST07 | 15 | All stages | Yes | The shop, item development and diary menus and the flight are port code |
-| Yosyonke City | ST08, ST09, ST0A, ST0B, ST0C, ST47 | 16 | Some stages | Yes | ST08 and ST0B stay on port scripts (landing, scene 0x27 do not run on the original code) |
+| Yosyonke City | ST08, ST09, ST0A, ST0B, ST0C, ST47 | 16 | All stages | Yes | The landing in ST08 and the lift ride in ST0B are played by the port |
 | Calinca Tundra | ST0D, ST0E | 5 | All stages | Yes | - |
 | Abandoned Mine | ST0F | 13 | All stages | Yes | - |
 | Forbidden Island | ST10, ST11, ST1D | 6 | Some stages | Yes | - |
@@ -40,14 +40,14 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Pokte Mayor's Home | ST32 | 1 | All stages | Yes | - |
 | Nino Ruins | ST35, ST36, ST37, ST38 | 49 | All stages | Yes | - |
 | Flutter new-game scene | ST39 | 2 | All stages | Yes | - |
-| Sulphur-Bottom / Forbidden Island scenes | ST3A | 4 | Port scripts only | Yes | - |
+| Sulphur-Bottom / Forbidden Island scenes | ST3A | 4 | All stages | Yes | The scene is played by the port |
 | Sulphur-Bottom | ST3D, ST3E, ST3F, ST4B | 19 | Some stages | Yes | - |
 | Elysium | ST40 | 14 | All stages | Yes | - |
 | Defense Area | ST41, ST42 | 31 | All stages | Yes | - |
 | Mother Zone | ST43, ST44, ST45, ST4C, ST58, ST5C | 27 | All stages | Yes | - |
 | Nino Island / Flutter scenes | ST46 | 3 | All stages | Yes | - |
 | Saul Kada Desert | ST48 | 2 | All stages | Yes | - |
-| Flutter / Dropship scenes | ST49 | 4 | Port scripts only | Yes | - |
+| Flutter / Dropship scenes | ST49 | 4 | All stages | Yes | The scene is played by the port |
 | Tutorial | ST4A | 7 | All stages | Yes | - |
 | Guild Ruins | ST4D | 9 | All stages | Yes | - |
 | Pokte Caverns | ST4E, ST51 | 13 | All stages | Yes | - |
