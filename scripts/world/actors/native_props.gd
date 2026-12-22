@@ -273,7 +273,7 @@ static func _attach_native_source(node: Node3D, stage: String, area: int, entry:
 	if entry.has("native_chest"): _attach_chest(node, entry)
 	if entry.has("native_proximity_message"): _attach_proximity(node, entry)
 	if entry.has("native_ice_block"): _attach_ice(node, stage, entry)
-	if int(entry.get("class", entry.get("actor_class", -1))) == 0x19 and stage != "ST0F": _attach_lift(node)
+	if int(entry.get("class", entry.get("actor_class", -1))) == 0x19 and (stage != "ST0F" or runner_owned(stage)): _attach_lift(node)
 	if int(entry.get("actor_class", -1)) == 0x6F and stage != "ST0F" and entry.has("native_interaction"): _attach_refractor(node, entry)
 	if str(entry.get("role", "")) == "bridge_steering_wheel": node.add_to_group("flutter_steering_wheels")
 	if int(entry.get("native_resource_flags", -1)) == 0x3020: node.add_to_group("parked_flutter_hulls")
