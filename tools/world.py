@@ -1020,16 +1020,16 @@ def export_stage_lifts(stage, overlay, instances):
 	pad = {**reference["pad"], "model_index": next(entry["model_index"] for entry in instances if entry["class"] == 0x19), "hitbox_raw": list(struct.unpack_from("<6h", overlay, 48 + constants[0] - base)), "hitbox_source": hex(constants[0]), "target_descriptors_by_yaw": descriptors, "target_descriptor_source": "%s/%s/%s/%s selected by actor yaw 0/0x400/0x800/else" % tuple(hex(constants[1] + step * 12) for step in range(4))}
 	document = {"stage": stage, "source": {"script": "tools/world.py", "pad_callback": f"{stage}T{found['pad']:#x} (class 0x19)", "shared_with": "ST0F: pad, setup, run, finish and ride hash-identical after masking overlay addresses", "scene_callbacks": {name: hex(found[name]) for name in ("setup", "run", "finish", "ride")}}, "pad": pad, "ride": {**reference["ride"], "source": f"{stage}T{found['ride']:#x}"}, "lifts": lifts}
 	write_output(ROOT / "assets/levels" / stage / "mine_lifts.json", json.dumps(document, indent=1) + "\n", encoding="utf-8"); return document
-def export_dungeon_lifts(dat_dir=None, stages=None):
-	dat_dir = Path(dat_dir or ROOT / "build/disc-assets/DAT"); manifest = json.loads((ROOT / "assets/stage_props/manifest.json").read_text(encoding="utf-8"))["stages"]; written = {}
-	for stage, entry in manifest.items():
-		if stages and stage not in stages: continue
 def scripted_lift_pads(stage, instances):
 	"""Class 0x19 pads an area handler registers itself (GAME 0x800C0818), which no stage actor table lists."""
 	path = ROOT / "assets/levels" / stage / "scripted_actors.json"; seen = {item["source_ram"] for item in instances}; pads = {}
 	for item in json.loads(path.read_text(encoding="utf-8")).get("instances", []) if path.is_file() else []:
 		if item.get("actor_class") == 0x19 and item.get("record_type") == 0x60 and item["source_record_ram"] not in seen: pads[item["source_record_ram"]] = {"class": 0x19, "area": item["area_index"], "source_ram": item["source_record_ram"], "source_bytes": item["source_bytes_hex"], "position_raw": item["transform_raw"][:3], "yaw_raw": item["transform_raw"][3], "model_index": item["model_index"]}
 	return list(pads.values())
+def export_dungeon_lifts(dat_dir=None, stages=None):
+	dat_dir = Path(dat_dir or ROOT / "build/disc-assets/DAT"); manifest = json.loads((ROOT / "assets/stage_props/manifest.json").read_text(encoding="utf-8"))["stages"]; written = {}
+	for stage, entry in manifest.items():
+		if stages and stage not in stages: continue
 		overlay_path = dat_dir / (stage + "T.BIN"); instances = entry.get("instances", []) + scripted_lift_pads(stage, entry.get("instances", []))
 		if overlay_path.is_file() and any(item["class"] == 0x19 for item in instances) and export_stage_lifts(stage, overlay_path.read_bytes(), instances) is not None: written[stage] = sum(item["class"] == 0x19 for item in instances)
 	return {"stages": written}
