@@ -116,7 +116,7 @@ func valid_state(value: Variant) -> bool:
 		if not player["equipment"] is Dictionary: return false
 		for category in ["body_parts", "buster_parts"]:
 			var slots: Variant = player["equipment"].get(category)
-			if not slots is Array or slots.size() != (3 if category == "body_parts" else 2): return false
+			if not slots is Array or slots.size() != 3 and (category == "body_parts" or slots.size() != 2): return false
 			for item in slots:
 				if not item is String or not item.is_empty() and (not player.has("inventory") or not player["inventory"][category].has(item)): return false
 	if player.has("equipped_special") and (not _integer(player["equipped_special"]) or int(player["equipped_special"]) < 0 or not player.get("inventory", {}).get("special_weapons", {}).has(str(int(player["equipped_special"])))): return false

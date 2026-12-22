@@ -519,6 +519,7 @@ func restore_state(state: Dictionary) -> bool:
 	player.zenny = int(saved.get("zenny", 0))
 	player.inventory = saved.get("inventory", player.inventory).duplicate(true)
 	player.equipment = saved.get("equipment", player.equipment).duplicate(true)
+	while player.equipment["buster_parts"].size() < 3: player.equipment["buster_parts"].append("")
 	player.equipped_special = int(saved.get("equipped_special", 0)); player.special_usable = bool(saved.get("special_usable", true))
 	play_time_seconds = minf(float(state.get("play_time_seconds", 0.0)), PLAY_TIME_LIMIT)
 	native_context["native_wallet"] = player.zenny; sync_items(); _sync_outfit_override()

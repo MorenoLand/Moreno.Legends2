@@ -39,7 +39,7 @@ var camera_shake_clock := 0.0
 var health := 80
 var zenny := 0
 var inventory: Dictionary = {"items": {}, "key_items": {}, "special_weapons": {"0": 1}, "body_parts": {}, "buster_parts": {}}
-var equipment: Dictionary = {"body_parts": ["", "", ""], "buster_parts": ["", ""]}
+var equipment: Dictionary = {"body_parts": ["", "", ""], "buster_parts": ["", "", ""]}
 var shot_timer := 0.0
 var shot_pose := 0.0
 var animation_player: AnimationPlayer
@@ -157,6 +157,7 @@ var roll_vertical := 0
 var roll_queued := 0
 # Skating (state 3, GAME 0x800C5E1C): substate -1 off, 0-8 as in the original; speed is the raw +0x3C (negative = forward).
 var skate_sub := -1
+var skate_trail_tick := 0
 var skate_hold := 0
 var skate_accumulator := 0.0
 var skate_speed := 0
@@ -777,6 +778,8 @@ func _toggle_lock_target() -> void:
 		facing.y = 0.0
 		rotation.y = atan2(-facing.x, -facing.z)
 
+## The third Buster part slot opens with key item 0x3D9 (SUBSCN 0x801DB8F4, 0x801DDCC4).
+func part_slots() -> int: return 3 if int(inventory["key_items"].get("985", 0)) > 0 else 2
 func worn(slot: String) -> int: return int(weapon_stats.data["outfit_override"][slot]) if outfit_override else weapon_stats.body_part(equipment["body_parts"], slot)
 func _sync_buster() -> void:
 	var key := str(outfit_override) + str(max_buster) + ",".join(equipment["buster_parts"])
@@ -1432,6 +1435,14 @@ func _skate_move() -> int:
 	var code := _skate_steer(rate)
 	skate_offset = float(-lean if code == 1 else lean if code == 2 else 0) * TAU / 4096.0
 	return code
+## Hydrojets: bubbles from both feet every second tick; on land the brake throws a spark from each foot in turn (GAME 0x800C6144, 0x800C6210).
+func _skate_trail(braking: bool) -> void:
+	skate_trail_tick = skate_trail_tick + 1 & 3; var skeleton := body_skeleton()
+	if skeleton == null or skate_trail_tick & 1: return
+	if underwater:
+		if has_node("WaterBubbles") and (not braking or skate_speed < -0x140): get_node("WaterBubbles").jet(skeleton, skate_yaw)
+	elif braking and weapon_stats.data.has("skate_spark"):
+		var spark: Dictionary = weapon_stats.data["skate_spark"]; var effect := Node3D.new(); effect.set_script(preload("res://scripts/world/combat/native_effect.gd")); get_parent().add_child(effect); effect.global_position = skeleton.global_transform * skeleton.get_bone_global_pose(11 if skate_trail_tick == 0 else 14).origin; effect.play(spark["variants"][0], 1.0, spark["pages"])
 func _skate_tick() -> void:
 	var walk := Input.is_action_pressed("slow_walk")
 	if skate_sub < 2 and not walk: _end_skate(); return
@@ -1458,10 +1469,10 @@ func _skate_tick() -> void:
 				elif code == 1: _skate_play(0x3A); skate_sub = 5
 				elif _skate_done(): _skate_play(0x34)
 			if entry != 4: special_sound_requested.emit(0x9E)
-			loop_bend_requested.emit(0x9D, (-skate_speed - 0x280) >> 4)
+			loop_bend_requested.emit(0x9D, (-skate_speed - 0x280) >> 4); _skate_trail(false)
 		7: _skate_play(0x32); _skate_steer(0x20); loop_sound_requested.emit(0x9D, false); special_sound_requested.emit(0x9F); skate_sub = 8
 		8:
-			skate_speed = mini(skate_speed + (8 if ice_slip_ticks > 0 else 0x28), 0); _skate_steer(0x20)
+			skate_speed = mini(skate_speed + (8 if ice_slip_ticks > 0 else 0x28), 0); _skate_steer(0x20); _skate_trail(true)
 			if _skate_done(): _end_skate(); return
 	skate_clip_ticks += 1
 func _update_skate(delta: float) -> void:

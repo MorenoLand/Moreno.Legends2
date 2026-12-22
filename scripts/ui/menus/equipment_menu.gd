@@ -1,9 +1,8 @@
 extends "res://scripts/ui/menus/info_page.gd"
-const SLOTS := [["Special Weapon", "special_weapons", 0], ["Helmet", "body_parts", 0], ["Armor", "body_parts", 1], ["Shoes", "body_parts", 2], ["Buster 1", "buster_parts", 0], ["Buster 2", "buster_parts", 1]]
+const SLOTS := [["Special Weapon", "special_weapons", 0], ["Helmet", "body_parts", 0], ["Armor", "body_parts", 1], ["Shoes", "body_parts", 2], ["Buster 1", "buster_parts", 0], ["Buster 2", "buster_parts", 1], ["Buster 3", "buster_parts", 2]]
 const STATS := ["Attack", "Energy", "Range", "Rapid"]
 const LEFT := Rect2(41, 40, 122, 132)
 const RIGHT := Rect2(179, 40, 100, 72)
-const SLOT_ROW := 22.0
 const ROW := 18.0
 const VISIBLE := 4
 var slot := 0
@@ -18,6 +17,8 @@ func configure(owner: Node) -> void:
 	caps = JSON.parse_string(FileAccess.get_file_as_string("res://assets/development/development.json"))["development"]["weapons"] if FileAccess.file_exists("res://assets/development/development.json") else {}
 func refresh() -> void:
 	slot = 0; choosing = false; choice = 0; top = 0; _sync()
+func _slot_count() -> int: return SLOTS.size() - 3 + host.gameplay.player.part_slots()
+func _slot_row() -> float: return LEFT.size.y / float(_slot_count())
 func _catalog() -> Node: return host.status_menu.inventory_view
 func _equipped(index: int) -> String:
 	var player: Node = host.gameplay.player
@@ -42,7 +43,7 @@ func _sync() -> void:
 		var list := _candidates(); text = str(list[clampi(choice, 0, list.size() - 1)]["description"]); text = text if not text.is_empty() else "Equip this part."
 	else: text = "Change equipped %s." % SLOTS[slot][0]
 	set_footer(text)
-	pointer.select_at(Vector2(RIGHT.position.x - 1.0 if choosing else LEFT.position.x - 1.0, (RIGHT.position.y + float(choice - top) * ROW if choosing else LEFT.position.y + float(slot) * SLOT_ROW + 5.0) + 2.0)); pointer.show(); queue_redraw()
+	pointer.select_at(Vector2(RIGHT.position.x - 1.0 if choosing else LEFT.position.x - 1.0, (RIGHT.position.y + float(choice - top) * ROW if choosing else LEFT.position.y + float(slot) * _slot_row() + 5.0) + 2.0)); pointer.show(); queue_redraw()
 func _confirm() -> void:
 	if slot == 0: host.swap_special(); _sync(); return
 	if not choosing: choosing = true; choice = 0; top = 0; host.audio.play_ui("menu_confirm"); _sync(); return
@@ -52,7 +53,7 @@ func _confirm() -> void:
 func _move(direction: int) -> void:
 	if choosing:
 		var count := _candidates().size(); choice = clampi(choice + direction, 0, count - 1); top = clampi(maxi(mini(top, choice), choice - VISIBLE + 1), 0, maxi(count - VISIBLE, 0))
-	else: slot = clampi(slot + direction, 0, SLOTS.size() - 1); choice = 0; top = 0
+	else: slot = clampi(slot + direction, 0, _slot_count() - 1); choice = 0; top = 0
 	host.audio.play_ui("menu_move"); _sync()
 func _gui_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and choosing: choosing = false; host.audio.play_ui("menu_cancel"); _sync(); accept_event(); return
@@ -66,7 +67,7 @@ func _gui_input(event: InputEvent) -> void:
 		if choosing and RIGHT.has_point(point):
 			var row := top + int((point.y - RIGHT.position.y) / ROW)
 			if row < _candidates().size(): choice = row; _confirm()
-		elif LEFT.has_point(point): choosing = false; slot = clampi(int((point.y - LEFT.position.y) / SLOT_ROW), 0, SLOTS.size() - 1); _confirm()
+		elif LEFT.has_point(point): choosing = false; slot = clampi(int((point.y - LEFT.position.y) / _slot_row()), 0, _slot_count() - 1); _confirm()
 		accept_event()
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and choosing: _move(1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1); accept_event()
 func _frames() -> void:
@@ -83,12 +84,12 @@ func _bars(values: Array, maxima: Array, compare: Array = []) -> void:
 			if segment < maxi(base, shown): draw_rect(Rect2(x, y + 1.0, width, 5.0), color); draw_rect(Rect2(x, y + 1.0, width, 2.0), color.lightened(0.35))
 func _content() -> void:
 	_chrome_content("Equipment", "equipment", "Q/E: Page   X: Swap Weapon   Esc: Back")
-	for index in SLOTS.size():
-		var y := LEFT.position.y + float(index) * SLOT_ROW; var id := _equipped(index); var group: String = SLOTS[index][1]; var active := index == slot and not choosing
-		if index == slot and choosing: draw_rect(Rect2(LEFT.position.x - 2, y, LEFT.size.x + 2, SLOT_ROW - 2), Color(1, 1, 1, 0.12))
+	for index in _slot_count():
+		var y := LEFT.position.y + float(index) * _slot_row(); var id := _equipped(index); var group: String = SLOTS[index][1]; var active := index == slot and not choosing
+		if index == slot and choosing: draw_rect(Rect2(LEFT.position.x - 2, y, LEFT.size.x + 2, _slot_row() - 2), Color(1, 1, 1, 0.12))
 		_text(str(SLOTS[index][0]), Vector2(LEFT.position.x + 14, y + 1), 8, Color8(150, 205, 220))
 		var named: String = _catalog().item_name(group, id) if not id.is_empty() or index > 0 else "Nothing"
-		_text(named, Vector2(LEFT.position.x + 14, y + 10), 10, Color.WHITE if active else Color8(255, 222, 99), LEFT.size.x - 16)
+		_text(named, Vector2(LEFT.position.x + 14, y + minf(10.0, _slot_row() - 10.0)), 10, Color.WHITE if active else Color8(255, 222, 99), LEFT.size.x - 16)
 	if slot == 0:
 		var weapon := str(host.gameplay.player.equipped_special); var levels: Array = host.gameplay.native_context.get("native_special_levels", {}).get(weapon, [0, 0, 0, 0, 0]); var limit: Array = caps.get(weapon, {}).get("caps", [0, 0, 0, 0, 0])
 		_text("Lifter / Weapon", Vector2(RIGHT.position.x, RIGHT.position.y + 4), 8, Color8(128, 128, 128), RIGHT.size.x, HORIZONTAL_ALIGNMENT_CENTER)

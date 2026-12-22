@@ -8,14 +8,14 @@ static func draw(owner: Control, inventory: Node, player: Node, category: String
 		owner.call("_box", Rect2(128, 80, 176, 53)); owner.call("_text", "EQUIPPED BODYPARTS", Vector2(136, 77), 164, 8)
 		for index in 3: owner.call("_text", inventory.item_name("body_parts", str(player.equipment["body_parts"][index])), Vector2(150, 87 + 16 * index), 144)
 		owner.call("_box", Rect2(16, 144, 288, 38)); owner.call("_text", "EQUIPPED BUSTER", Vector2(24, 141), 272, 8)
-		for index in 2: owner.call("_text", inventory.item_name("buster_parts", str(player.equipment["buster_parts"][index])), Vector2(40 + 136 * index, 151), 118)
+		for index in player.part_slots(): owner.call("_text", inventory.item_name("buster_parts", str(player.equipment["buster_parts"][index])), Vector2(40 + 136 * (index % 2), 151 + 14 * (index / 2)), 118)
 		return
 	if category in ["body_parts", "buster_parts"]:
 		var descriptors := tabs(category)
 		for index in descriptors.size():
 			var rectangle: Rect2 = descriptors[index]["rect"]; var active := index == slot if category == "body_parts" else index == (1 if mode == "sort" else 0); owner.draw_rect(rectangle, Color8(222, 73, 113) if active else Color8(72, 81, 107)); owner.call("_text", str(descriptors[index]["label"]), rectangle.position - Vector2(0, 1), rectangle.size.x, 10, HORIZONTAL_ALIGNMENT_CENTER)
 		owner.call("_box", Rect2(128, 48, 176, 57)); owner.call("_text", "EQUIPPED BODYPARTS" if category == "body_parts" else "EQUIPPED BUSTER", Vector2(136, 45), 164, 8)
-		var count := 3 if category == "body_parts" else 2
+		var count: int = 3 if category == "body_parts" else player.part_slots()
 		for index in count: owner.call("_text", inventory.item_name(category, str(player.equipment[category][index])), Vector2(150, 55 + 16 * index), 144)
 		owner.call("_box", Rect2(128, 110, 176, 53)); owner.call("_text", "PARTS LIST", Vector2(136, 107), 164, 8); owner.call("_box", Rect2(16, 120, 104 if category == "buster_parts" else 84, 43))
 		if category == "buster_parts":
