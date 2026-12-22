@@ -15,9 +15,9 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 
 | Location | Stages | Areas | Original game code | Loads without errors | Known issues |
 | --- | --- | ---: | --- | --- | --- |
-| Debug area | ST00 | 2 | Port scripts only | Yes | - |
-| Sulphur-Bottom opening | ST02 | 2 | Port scripts only | Yes | - |
-| Flutter opening | ST03 | 4 | Port scripts only | Yes | - |
+| Debug area | ST00 | 2 | Port scripts only | Yes | Not used by the game |
+| Sulphur-Bottom opening | ST02 | 2 | Port scripts only | Yes | Title opening; step lengths and camera compared with the original code |
+| Flutter opening | ST03 | 4 | Port scripts only | Yes | Not used by the game: no start of its scene found on the disc |
 | Flutter | ST04, ST05, ST06, ST07 | 15 | All stages | Yes | The shop, item development and diary menus and the flight are port code |
 | Yosyonke City | ST08, ST09, ST0A, ST0B, ST0C, ST47 | 16 | All stages | Yes | The landing in ST08 and the lift ride in ST0B are played by the port |
 | Calinca Tundra | ST0D, ST0E | 5 | All stages | Yes | - |

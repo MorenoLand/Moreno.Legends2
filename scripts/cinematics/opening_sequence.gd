@@ -352,7 +352,7 @@ func _ship_tick(actor: Dictionary) -> void:
 	if step == 1 and segment_tick == 0: actor["forward"] = 64
 	if step == 2 and segment_tick == 0: node.position.x = 0.0; node.position.z = 1830.0 / 256.0; yaw = 0; actor["forward"] = 64
 	var source_z: int = int(node.position.z * 256.0)
-	if step in [0, 1] and ((source_z > 400 and ((total_tick * 2) & 1) == 0) or (source_z < -400 and ((total_tick * 2) & 3) == 0)): yaw = (yaw + 1) & 4095
+	if step in [0, 1] and ((source_z > 400 and (total_tick & 1) == 0) or (source_z < -400 and (total_tick & 3) == 0)): yaw = (yaw + 1) & 4095
 	actor["yaw"] = yaw; node.rotation.y = -float(yaw) * TAU / 4096.0
 	var velocity: int = -int(actor["forward"])
 	if velocity != 0 and not trig.is_empty(): node.position += _world(Vector3(float(int(trig[yaw][0]) * velocity) / 65536.0, 0.0, float(int(trig[yaw][1]) * velocity) / 65536.0))
