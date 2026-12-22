@@ -74,6 +74,7 @@ const STORY_BYTE := 0x8009C7FD
 ## The original camera record: its state word (+4) is 2 while a conversation holds the camera on the target at +0xE0 (SLES 0x80016958) and leaves 2 when the conversation ends (0x80016A00).
 const TALK_CAMERA := 0x8007D010
 const TALK_HELD := 2
+const WEATHER := "res://assets/weather/manifest.json"
 var talk_camera: Node3D
 const MENU_SCENES := [0x08, 0x30, 0x74]  # shop (flag 0x6FF), item development (flag 0x6FD) and Roll's diary (flag 0x690): the port's own menus play them in every stage
 const BANK_POINTER := 0x1F800074
@@ -254,7 +255,9 @@ func _open_sync() -> void:
 	_loaded(opened)
 
 func _open_worker() -> bool:
-	return session.open(stage)
+	var opened := session.open(stage)
+	if opened: _leave_out_port_effects()
+	return opened
 
 func _loaded(opened := true) -> void:
 	if loader != null:
@@ -282,7 +285,6 @@ func _loaded(opened := true) -> void:
 	port_classes = manifest["attach"]["port_classes"]
 	lift_classes = manifest["attach"].get("lift_classes", [])
 	barriers.load_stage(stage)
-	_leave_out_port_effects()
 	for scene in manifest["attach"]["port_scenes"] + MENU_SCENES:
 		session.hle.bridge.blocked_scenes[int(scene)] = true
 	var flags: Dictionary = gameplay.native_context.get("event_flags", {})
@@ -1383,10 +1385,11 @@ func _close_window(window: int) -> void:
 	if is_instance_valid(race_clock) and window in [race_clock_window, -1]: race_clock.queue_free()
 	closing.append(window)
 
-## The snow and the tiled mist are drawn by the port's weather (assets/weather/manifest.json names their handlers) and the barrier shimmer by runner_barriers.gd.
+## The snow and the tiled mist are drawn by the port's weather (its manifest names their handlers) and the barrier shimmer by runner_barriers.gd.
 func _leave_out_port_effects() -> void:
 	var handlers := {barriers.DRAW.get(stage, 0): true}
-	var weather: Dictionary = gameplay.weather.manifest
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(WEATHER))
+	var weather: Dictionary = parsed if parsed is Dictionary else {}
 	var bound: Dictionary = weather.get("stages", {}).get(stage, {})
 	for records: Array in bound.get("areas", {}).values():
 		for record: Dictionary in records:
