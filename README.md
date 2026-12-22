@@ -58,7 +58,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Rocket launch ending | ST54 | 3 | All stages | Yes | - |
 | License Test Ruins | ST55 | 7 | All stages | Yes | - |
 | Master's Room | ST56 | 1 | All stages | Yes | - |
-| Game credits | ST57 | 1 | All stages | Yes | Pages not compared on screen |
+| Game credits | ST57 | 1 | All stages | Yes | - |
 | Manda Circuit | ST59 | 1 | All stages | Yes | - |
 | Calinca Circuit | ST5A | 1 | All stages | Yes | - |
 | Saul Kada Circuit | ST5B | 1 | All stages | Yes | - |

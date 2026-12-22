@@ -36,6 +36,14 @@ func configure(path: String) -> void:
 		canvases.append(canvas)
 
 
+## Batches of the flat pictures of the 320 x 240 frame, which fills the view's height; the rest of the view is black.
+func build_pictures(pictures: Array, size: Vector2) -> Array:
+	var corners: Array[Vector2] = [Vector2(-640, 0), Vector2(960, 0), Vector2(-640, 240), Vector2(960, 240)]
+	var black: Array[Color] = [Color.BLACK, Color.BLACK, Color.BLACK, Color.BLACK]
+	var none: Array[Vector2] = []
+	return build([{"textured": false, "translucent": false, "abr": 0, "vertices": corners, "colors": black, "uvs": none}] + pictures, 120, 90.0, size)
+
+
 ## Triangle batches per canvas, consecutive packets of one texture sharing a batch; safe off the main thread. packets: the frame's GPU packets; projection: the GTE projection distance; fov: the port camera's vertical field of view in degrees; size: the viewport size.
 func build(frame_packets: Array, projection: int, fov: float, size: Vector2) -> Array:
 	var factor := size.y / (2.0 * float(maxi(projection, 1)) * tan(deg_to_rad(fov) * 0.5))
@@ -62,7 +70,7 @@ func build(frame_packets: Array, projection: int, fov: float, size: Vector2) -> 
 			var key := -1
 			var texture: Texture2D = null
 			if textured:
-				key = int(packet["tpage"]) | (int(packet["clut"]) << 16) | (int(step[1]) << 28)
+				key = int(packet["tpage"]) | (int(packet["clut"]) << 16) | (int(step[1]) << 32)
 				texture = _texture(int(packet["tpage"]), int(packet["clut"]), int(step[1]))
 			var list: Array = result[step[0]]
 			if list.is_empty() or list[-1]["key"] != key:
@@ -127,7 +135,7 @@ func build_world(data: Dictionary) -> Array:
 				var key := -1
 				var texture: Texture2D = null
 				if textured:
-					key = int(packet["tpage"]) | (int(packet["clut"]) << 16) | (int(step[1]) << 28)
+					key = int(packet["tpage"]) | (int(packet["clut"]) << 16) | (int(step[1]) << 32)
 					texture = _texture(int(packet["tpage"]), int(packet["clut"]), int(step[1]))
 				if result.is_empty() or result[-1]["key"] != key or result[-1]["blend"] != blend:
 					result.append({"key": key, "blend": blend, "texture": texture, "positions": PackedVector3Array(), "colors": PackedColorArray(), "uvs": PackedVector2Array(), "indices": PackedInt32Array()})
@@ -210,7 +218,7 @@ func _draw_mode(canvas: Control, mode: int) -> void:
 
 
 func _texture(tpage: int, clut: int, kind: int) -> Texture2D:
-	var key := tpage | (clut << 16) | (kind << 28)
+	var key := tpage | (clut << 16) | (kind << 32)
 	if textures.has(key):
 		return textures[key]
 	var base_x := (tpage & 15) * 64

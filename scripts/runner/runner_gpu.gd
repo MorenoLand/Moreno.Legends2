@@ -6,6 +6,10 @@ const END := 0xFFFFFF
 const TABLE_POINTER := 0x1F800048
 const PRIMITIVE_POINTER := 0x1F80004C
 const BAND_BYTES := 0x24
+## Pointer to the frame's draw environment; its sixteen slot list for flat pictures starts at +0x70 (cleared every frame by SLES 0x8001102C).
+const ENVIRONMENT := 0x80078DDC
+const PICTURE_LIST := 0x70
+const PICTURE_SLOTS := 16
 ## The GPU draws no polygon whose vertices lie more than 1023 apart horizontally or 511 apart vertically.
 const MAX_WIDTH := 1023
 const MAX_HEIGHT := 511
@@ -78,6 +82,38 @@ static func bands(machine) -> Array:
 		var packet := _decode(machine, address)
 		if not packet.is_empty():
 			result.append(packet)
+	return result
+
+
+static func clear_pictures(machine) -> void:
+	for slot in PICTURE_SLOTS:
+		machine.put32((machine.u32(ENVIRONMENT) | 0x80000000) + PICTURE_LIST + slot * 4, END)
+
+
+## The textured rectangles of free size (0x64 to 0x67) in the picture list, in draw order (last slot first); each takes its texture page from the draw-mode packet (0xE1) before it.
+static func pictures(machine) -> Array:
+	var list: int = (machine.u32(ENVIRONMENT) | 0x80000000) + PICTURE_LIST
+	var result := []
+	var mode := 0
+	var guard := 0
+	for slot in range(PICTURE_SLOTS - 1, -1, -1):
+		var next: int = machine.u32(list + slot * 4) & 0xFFFFFF
+		while next != END and next > 0 and next < 0x200000 and guard < 64:
+			guard += 1
+			var address := next | 0x80000000
+			var command: int = machine.u8(address + 7)
+			if command == 0xE1:
+				mode = machine.u16(address + 4) & 0x1FF
+			elif command & 0xFC == 0x64:
+				var origin := Vector2(machine.s16(address + 8), machine.s16(address + 10))
+				var extent := Vector2(machine.u16(address + 16), machine.u16(address + 18))
+				var corner := Vector2(machine.u8(address + 12), machine.u8(address + 13))
+				var color := Color8(machine.u8(address + 4), machine.u8(address + 5), machine.u8(address + 6))
+				var vertices: Array[Vector2] = [origin, origin + Vector2(extent.x, 0), origin + Vector2(0, extent.y), origin + extent]
+				var uvs: Array[Vector2] = [corner, corner + Vector2(extent.x, 0), corner + Vector2(0, extent.y), corner + extent]
+				var colors: Array[Color] = [color, color, color, color]
+				result.append({"cmd": command, "textured": true, "translucent": command & 2 != 0, "tpage": mode, "clut": machine.u16(address + 14), "abr": (mode >> 5) & 3, "vertices": vertices, "colors": colors, "uvs": uvs})
+			next = machine.u32(address) & 0xFFFFFF
 	return result
 
 

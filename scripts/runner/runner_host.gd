@@ -267,6 +267,7 @@ func _loaded(opened := true) -> void:
 	effects.name = "RunnerEffects"
 	add_child(effects)
 	effects.configure(DIRECTORY + str(manifest["vram"]))
+	if manifest.has("stream"): effects.move_child(effects.canvases[2], effects.canvases[1].get_index())  # the credits darken the backdrop under a logo before the page is added on it
 	add_child(effects.world)
 	backdrop = Backdrop.new()
 	backdrop.name = "RunnerBackdrop"
@@ -565,6 +566,10 @@ func _frames(batch: int) -> void:
 func _render(view: Array) -> void:
 	var drawn: Dictionary = session.render_world() if not view.is_empty() else {}
 	built = effects.build(drawn["screen"], session.gte_projection(), view[0], view[1]) if not view.is_empty() else []
+	var pages: Array = session.pages() if not view.is_empty() else []
+	if not pages.is_empty():
+		var flat: Array = effects.build_pictures(pages, view[1])
+		for mode in built.size(): built[mode].append_array(flat[mode])
 	built_world = effects.build_world(drawn) if not view.is_empty() else []
 	strips = session.background() if not view.is_empty() else []
 

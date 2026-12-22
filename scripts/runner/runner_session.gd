@@ -161,6 +161,7 @@ func select_archive(stage_number: int, area: int, story: int, flags := {}) -> vo
 ## Re-creates the per-frame renderer bookkeeping of the original main loop (SLES 0x80011000..0x800110B0) that the update code writes through: buffer parity, the primitive list pointers and the two record lists the renderer drains (GAME 0x800390C4 resets them; the renderer itself only does so when the frame drew primitives, which the original's HUD always guarantees: without it the 64 slot list at 0x8009C2E8 that every dropped item appends to overflows into the game block).
 func begin_frame() -> void:
 	machine.gte.depths = {}
+	Gpu.clear_pictures(machine)
 	machine.call_function(0x800390C4)
 	for word in BODY_SLOTS * (BODY_BYTES >> 2):
 		machine.put32(BODY_LIST + word * 4, 0)
@@ -333,6 +334,11 @@ func background() -> Array:
 	var packets: Array = Gpu.bands(machine)
 	machine.call_function(0x800158F8)
 	return packets
+
+
+## The credits of the frame just played: ST57 draws the backdrop (0x800E7BC8) and the pages (0x800E7900) as flat pictures, not through the effect records.
+func pages() -> Array:
+	return Gpu.pictures(machine) if manifest["stages"][stage].has("stream") else []
 
 
 ## The GTE projection plane distance (control register 26) of the last render.
