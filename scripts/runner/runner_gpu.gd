@@ -44,6 +44,7 @@ static func read(machine) -> Array:
 					if packet["textured"]:
 						abr = (int(packet["tpage"]) >> 5) & 3
 					packet["abr"] = abr
+					packet["slot"] = index
 					if _fits(packet["vertices"]):
 						result.append(packet)
 			next = tag & 0xFFFFFF

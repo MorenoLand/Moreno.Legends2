@@ -219,10 +219,10 @@ static func attach(parent: Node3D, stage_name: String, area_index: int, context:
 	gameplay.add_child(host)
 	host.start(parent, area_index, int(context["native_save_byte14"]))
 
-## Waits for a host that places the player itself (original_start): the session opens on a thread, and control before it is done would start at the port's spawn.
+## Waits for the stage's original code: the session opens on a thread, and control before it is done would start in a stage without its actors (or, with original_start, at the port's spawn).
 static func placed(gameplay: Node) -> void:
 	var host := gameplay.get_node_or_null("RunnerHost")
-	if host == null or not host.original_start or not (host.opening or host.loader != null):
+	if host == null or not (host.opening or host.loader != null):
 		return
 	AssetStore._block(AssetStore._stage_title(host.stage))
 	while is_instance_valid(host) and (host.opening or host.loader != null):
@@ -912,7 +912,7 @@ func _bridge_segments() -> void:
 func _sync_hit_points() -> void:
 	var bridge = session.hle.bridge; var handled := {}
 	for view in views.values():
-		if is_instance_valid(view) and view.hittable and not view.passive:
+		if is_instance_valid(view) and view.hittable:
 			handled[view.hit_target()] = true
 			handled[view.address] = true
 	hit_points.sync(level, bridge.points if bridge.points_frame == bridge.frame else [], handled)

@@ -118,6 +118,10 @@ func build_world(data: Dictionary) -> Array:
 				if depth >= 1.0:
 					known += depth
 					count += 1
+			if packet.has("slot"):  # a quad the pass 0x800390EC faced to the screen (type 0x2C): one depth, that of its ordering table slot; another point on the same pixel must not bend a corner
+				vertex_depths.fill(-1.0)
+				count = 0
+				fallback = float(int(packet["slot"]) * 4)
 			var mean := known / count if count > 0 else fallback
 			if mean < 1.0:
 				continue

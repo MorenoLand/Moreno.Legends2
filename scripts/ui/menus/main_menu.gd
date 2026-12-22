@@ -49,6 +49,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_tree().auto_accept_quit = false
 	session_loading = true
+	preload("res://scripts/runner/mips_machine.gd").warm("res://assets/runner/engine.gd")
 	var menu_keys := {"ui_up": KEY_W, "ui_down": KEY_S, "ui_left": KEY_A, "ui_right": KEY_D}
 	for action in menu_keys:
 		var key := InputEventKey.new()
@@ -321,7 +322,7 @@ func _tutorial() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST: quit_game()
 func _load_running() -> bool:
-	return session_loading or opening_loading or handover.has("loading") or is_instance_valid(gameplay) and (gameplay.loading or is_instance_valid(gameplay.room_stream) and not gameplay.room_stream.loading_rooms.is_empty())
+	return not preload("res://scripts/runner/mips_machine.gd").warmed() or session_loading or opening_loading or handover.has("loading") or is_instance_valid(gameplay) and (gameplay.loading or is_instance_valid(gameplay.room_stream) and not gameplay.room_stream.loading_rooms.is_empty())
 ## The engine crashes at exit when a suspended coroutine still holds a script, scene or transform, so a load in progress finishes first; the window is minimised and silent meanwhile, and a second request quits at once.
 func quit_game() -> void:
 	if quitting: get_tree().quit(); return

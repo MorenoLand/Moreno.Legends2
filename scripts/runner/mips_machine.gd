@@ -74,12 +74,37 @@ func _bind() -> void:
 
 ## Compiled units by file: compiling the 5 MB engine unit takes seconds, and every stage handover would otherwise repeat it. A unit script holds no state of its own (it has no static variables), so instances share the class.
 static var compiled: Dictionary = {}
+static var compiling := Mutex.new()
+static var warming := -1
+
+## Compiles the engine unit in the background, so the first stage on the original code does not start with that wait.
+static func warm(path: String) -> void:
+	if warming >= 0 or OS.has_feature("nothreads") or not FileAccess.file_exists(path): return
+	warming = WorkerThreadPool.add_task(func() -> void: _compiled(path), false, "Compile the engine unit")
+
+static func warmed() -> bool:
+	return warming < 0 or WorkerThreadPool.is_task_completed(warming)
+
+## The unit's script, compiled once; a caller that comes while another thread compiles waits for that result.
+static func _compiled(path: String) -> GDScript:
+	compiling.lock()
+	var script: GDScript = compiled.get(path)
+	if script == null:
+		script = GDScript.new()
+		script.source_code = FileAccess.get_file_as_string(path)
+		if script.reload() == OK: compiled[path] = script
+		else: script = null
+	compiling.unlock()
+	return script
 
 func load_unit_file(name: String, path: String) -> bool:
-	if compiled.has(path): return load_unit(name, "", compiled[path])
-	return load_unit(name, FileAccess.get_file_as_string(path), null, path)
+	var script := _compiled(path)
+	if script == null:
+		push_error("Runner: unit %s failed to compile" % name)
+		return false
+	return load_unit(name, "", script)
 
-func load_unit(name: String, source: String, cached: GDScript = null, cache_path := "") -> bool:
+func load_unit(name: String, source: String, cached: GDScript = null) -> bool:
 	var script := cached
 	if script == null:
 		script = GDScript.new()
@@ -87,7 +112,6 @@ func load_unit(name: String, source: String, cached: GDScript = null, cache_path
 		if script.reload() != OK:
 			push_error("Runner: unit %s failed to compile" % name)
 			return false
-		if not cache_path.is_empty(): compiled[cache_path] = script
 	var unit: RefCounted = script.new()
 	unit.R = R
 	unit.ram = ram

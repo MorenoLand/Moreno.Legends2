@@ -856,7 +856,7 @@ func _keyframe() -> void:
 		"player": [host.player.global_position, model.rotation, model.visible, player_clock.capture(), _frames(model), host.player.special_usable, Playback.pose(player_pose) if is_instance_valid(player_pose) else []],
 		"camera": [Playback.pose(camera), camera.get_meta("native_depth_cue_mode") if camera.has_meta("native_depth_cue_mode") else null, camera.get_meta("native_sky_gradient") if camera.has_meta("native_sky_gradient") else null],
 		"backdrop": [backdrop.visible, backdrop.offset, backdrop.velocity] if backdrop != null else [], "xa_db": xa.volume_db if is_instance_valid(xa) else 0.0,
-		"covered": overlay.is_covered(), "additive": overlay.effect != null and bool(overlay.effect.get_shader_parameter("additive"))}
+		"covered": overlay.is_covered(), "additive": overlay.effect != null and overlay.effect.get_shader_parameter("additive") == true}
 	if not keyframes.is_empty() and _tick_of(keyframes.back()) == total_tick: keyframes.pop_back()
 	keyframes.append(frame)
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()

@@ -33,7 +33,7 @@ func body(owner: int, flags: int, kind: int, start: Vector3i, end: Vector3i) -> 
 	if points_frame != frame:
 		points_frame = frame
 		points.clear()
-	points.append({"owner": owner & 0xFFFFFFFF, "start": start, "end": end, "radius": (kind & 0x1FF) * 4})
+	points.append({"owner": owner & 0xFFFFFFFF, "start": start, "end": end, "radius": (kind & 0x1FF) * 4, "mask": flags})
 
 
 func message_open(window: int, bank: int, index: int) -> void:

@@ -8,6 +8,9 @@ const POOL_END := View.JOINT_POOL + 32 * View.JOINT_STRIDE
 const OBJECTS := 0x8007A140
 const OBJECT_STRIDE := 0x16C
 const OBJECT_COUNT := 24
+const EFFECTS := 0x80098B08
+const EFFECT_STRIDE := 0xCC
+const EFFECT_COUNT := 128
 
 var targets: Dictionary = {}
 ## The bodies of the last tick for the hose: hit word address and capsule in stage space, and the hit words water has reached since.
@@ -49,9 +52,10 @@ func flush(machine: Machine) -> void:
 		target.flags = 0
 
 
-## Whether the word belongs to the joint pool or to an object whose view takes no hits itself.
+## Whether the word belongs to the joint pool or to an object of either pool whose view takes no hits itself (the fires of ST1E have no model, so no view).
 static func _served(owner: int, handled: Dictionary) -> bool:
 	if owner >= View.JOINT_POOL and owner < POOL_END: return not handled.has(owner)
+	if owner >= EFFECTS and owner < EFFECTS + EFFECT_COUNT * EFFECT_STRIDE: return not handled.has(owner - (owner - EFFECTS) % EFFECT_STRIDE)
 	var slot := (owner - OBJECTS) / OBJECT_STRIDE
 	return owner >= OBJECTS and slot < OBJECT_COUNT and not handled.has(OBJECTS + slot * OBJECT_STRIDE)
 
@@ -75,8 +79,10 @@ func sync(level: Node3D, points: Array, handled: Dictionary) -> void:
 			var added := CollisionShape3D.new()
 			added.shape = CapsuleShape3D.new()
 			target.add_child(added)
+			target.add_to_group("lock_targets")
 			level.add_child(target)
 			targets[key] = target
+		target.set_meta("native_lock_on", {"mask": point["mask"], "point_offset_raw": [0, 0, 0]})
 		var start := Vector3(-point["start"].x, -point["start"].y, point["start"].z) / 256.0
 		var along := Vector3(-point["end"].x, -point["end"].y, point["end"].z) / 256.0 - start
 		var capsule := target.get_child(0).shape as CapsuleShape3D
