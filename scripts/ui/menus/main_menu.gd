@@ -19,6 +19,10 @@ var save_feedback: Label
 var session_loading := false
 var circle: Control
 var handover: Dictionary = {}
+## Game block +0x1C (0x8009C804): the highest difficulty a finished game reached; it decides the title's difficulty rows.
+var clear_difficulty := 0
+## New-game flags of the player initialiser per difficulty (GAME 0x800C36DC..0x800C3774): the license, the Easy accessory pack and 0x225.
+const DIFFICULTY_FLAGS := {0: [0x3D8, 0x3B3], 1: [0x3D7], 3: [0x3D5, 0x225], 4: [0x3D4]}
 signal handover_committed
 var data_save_menu_active := false
 var opening: Control
@@ -124,6 +128,8 @@ func _ready() -> void:
 	title.selected.connect(_title_selected)
 	title.moved.connect(func(): audio.play_ui("menu_move"))
 	title.opened.connect(func(): audio.play_sound(0x81))
+	title.cancelled.connect(func(): audio.play_ui("menu_cancel"))
+	title.difficulty_selected.connect(_difficulty_selected)
 	title.press_started.connect(func(): audio.play_music("title_music"))
 	title.engine_scene_requested.connect(_play_opening)
 	status = Label.new()
@@ -164,6 +170,9 @@ func _ready() -> void:
 	save_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_page.add_child(save_feedback)
 	_apply_native_options()
+	## SLES 0x80013598: at boot the title takes the highest value of the saved games.
+	for entry: Dictionary in saves.entries():
+		if not entry["empty"]: clear_difficulty = maxi(clear_difficulty, int(saves.read(entry["id"]).get("state", {}).get("native_context", {}).get("native_save_word1C", 0)))
 	get_tree().node_added.connect(_screen_node_added)
 	for page: Control in pages.values(): page.hide()
 	_show("main")
@@ -283,9 +292,24 @@ func _circle_out() -> void:
 func _clear_circle() -> void:
 	if is_instance_valid(circle): circle.clear(); circle.queue_free()
 	circle = null
-func _new_game() -> void:
+func _clear_difficulty() -> int:
+	if is_instance_valid(gameplay): clear_difficulty = maxi(clear_difficulty, int(gameplay.native_context.get("native_save_word1C", 0)))
+	return clear_difficulty
+func _difficulty_selected(difficulty: int) -> void:
+	if session_loading or opening_loading: return
+	audio.play_ui("menu_confirm")
+	_new_game(difficulty)
+func _new_game(difficulty: int = 1) -> void:
 	await _circle_out()
-	await _start_session({}, "ST39", 0, {"native_save_byte14": 0, "native_save_byte16": 1, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}})
+	var flags := {}
+	for flag: int in DIFFICULTY_FLAGS[difficulty]: flags[flag] = true
+	await _start_session({}, "ST39", 0, {"native_save_byte14": 0, "native_save_byte16": difficulty, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": flags})
+	if difficulty != 0 or not is_instance_valid(gameplay): return
+	## Easy (GAME 0x800C36DC): 160 life and the accessory pack in the first Buster part slot (+0x1A8 = 0x1F, item 0x394 + 0x1F).
+	var player: Node = gameplay.player
+	player.inventory["buster_parts"]["947"] = 1; player.equipment["buster_parts"][0] = "947"
+	player.max_health = 160; player.health = 160
+	player.health_changed.emit(player.health, player.max_health); gameplay.game_hud.set_health(player.health, player.max_health, true)
 ## DEMO 0x800AD7F8 starts stage 0x4A with start mode 1 and difficulty 1; the player initialiser (GAME 0x800C37D8) hands out special weapon 6 (item flag 0x386) on top of the new-game kit.
 func _tutorial() -> void:
 	await _circle_out()
@@ -392,6 +416,7 @@ func _start_session(state: Dictionary, stage: String = "ST04", area: int = 0, co
 	candidate.parked_location = state.get("parked_location", parked_override).duplicate(true)
 	candidate.native_context = state.get("native_context", context if not context.is_empty() else {"native_save_byte14": 0, "native_save_byte16": 0, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}}).duplicate(true)
 	preload("res://scripts/world/core/native_region.gd").enter_stage(candidate.native_context, stage)
+	candidate.native_context["native_save_word1C"] = maxi(int(candidate.native_context.get("native_save_word1C", 0)), _clear_difficulty())
 	candidate.initial_player_state = state.get("player", {}).duplicate(true) if candidate.entry_route.is_empty() else {}
 	candidate.audio_preparing = true
 	candidate.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -643,6 +668,7 @@ func _confirm_main_menu() -> void:
 func _main_menu() -> void:
 	if is_instance_valid(opening): opening._finish(true)
 	if is_instance_valid(gameplay):
+		_clear_difficulty()
 		var previous := gameplay
 		remove_child(previous); previous.queue_free(); gameplay = null
 	get_tree().paused = true
@@ -652,7 +678,9 @@ func _title_selected(action: String) -> void:
 	if session_loading or opening_loading: return
 	audio.play_ui("menu_confirm")
 	match action:
-		"game_start": _new_game()
+		"game_start":
+			if _clear_difficulty() > 0: title.show_difficulty(clear_difficulty)
+			else: _new_game()
 		"continue": _show_saves()
 		"tutorial": _tutorial()
 		"options": _options("main")

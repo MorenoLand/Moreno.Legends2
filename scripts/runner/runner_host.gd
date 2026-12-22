@@ -47,8 +47,8 @@ const ZENNY := 0x8009C810  # the wallet word of the game block (+0x28), read by 
 const LOOP_STATE := 0x80078F80
 const LOOP_TITLE := 2
 const FLAG_BYTES := 256
-## Saved halfwords of the game block the dialogue adds to (event_script opcode 0x37 modes 1 and 2: the Pokte donation total spent by ST25's rebuild handler) and the context keys that mirror them.
-const COUNTERS := {"native_save_word78": 0x8009C860, "native_save_word7A": 0x8009C862, "native_word118": 0x8009C900}  # +0x118: the work word a stage leaves to the next one (ST0E keeps the train's health there between the two halves of its battle)
+## Saved halfwords of the game block the dialogue adds to (event_script opcode 0x37 modes 1 and 2: the Pokte donation total spent by ST25's rebuild handler) and the context keys that mirror them; +0x1C is the cleared difficulty the ending's results (ST54 0x800EF314) store.
+const COUNTERS := {"native_save_word1C": 0x8009C804, "native_save_word78": 0x8009C860, "native_save_word7A": 0x8009C862, "native_word118": 0x8009C900}  # +0x118: the work word a stage leaves to the next one (ST0E keeps the train's health there between the two halves of its battle)
 const NATIVE_HZ := 25.0
 const CAMERA_DISTANCE := 1024
 const DOORS := [0x161, 0x261, 0x361]

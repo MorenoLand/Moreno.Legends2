@@ -310,6 +310,10 @@ def export_menu():
 	write_output(MENU_OUTPUT / "title_copyright.png", png(512, 48, copyright_pixels)); sprites["title_copyright"] = {"file": "title_copyright.png", "dimensions": [512, 48], "native_rect": [64, 404, 512, 48], "source": {"archive": "COMMON/TITLE.BIN", "tpage": 10, "clut": 0x7C02, "renderer": "DEMO 0x800AE3A0"}}
 	logo_archive = ROOT / "build/disc-assets/COMMON/LOGO.BIN"; logo_vram, _ = textures(logo_archive); write_output(MENU_OUTPUT / "startup_capcom.png", png(544, 96, rgba(logo_vram, 640, 0, 544, 96, 4, 0, 496))); sprites["startup_capcom"] = {"file": "startup_capcom.png", "dimensions": [544, 96], "native_rect": [48, 192, 544, 96], "source": {"archive": "COMMON/LOGO.BIN", "tpage": 10, "clut": 0x7C00, "renderer": "SLES 0x800132F8"}}
 	cursor_atlas = rgba(vram, 640, 0, 256, 256, 4, 16, 496); rectangle = [224, 0, 32, 32]; write_output(MENU_OUTPUT / "title_cursor.png", png(32, 32, menu_crop(cursor_atlas, 256, rectangle))); sprites["title_cursor"] = {"file": "title_cursor.png", "dimensions": [32, 32], "source": {"archive": "COMMON/TITLE.BIN", "tpage": 10, "clut": 496 * 64 + 1, "uv": rectangle}}
+	for suffix, palette_x, rectangles in (("_selected", 0, ([0, 0, 120, 40], [0, 40, 192, 40], [120, 0, 128, 40], [0, 80, 208, 40])), ("", 48, ([0, 120, 120, 40], [0, 160, 192, 40], [120, 120, 128, 40], [0, 200, 208, 40]))):
+		atlas = rgba(vram, 768, 0, 256, 256, 4, palette_x, 498)
+		for row, rectangle in enumerate(rectangles):
+			name = f"title_difficulty_{row}{suffix}.png"; write_output(MENU_OUTPUT / name, png(rectangle[2], rectangle[3], menu_crop(atlas, 256, rectangle))); sprites[f"title_difficulty_{row}{suffix}"] = {"file": name, "dimensions": rectangle[2:], "source": {"archive": "COMMON/TITLE.BIN", "tpage": 12, "clut": 498 * 64 + palette_x // 16, "uv": rectangle, "renderer": "DEMO 0x800AE7A4"}}
 	pause = ROOT / "build/disc-assets/COMMON/SUBSCN.BIN"; pause_data = pause.read_bytes(); pause_vram, _ = textures(pause)
 	for role, section in [("map", 0), ("equipment", 0xD800), ("options", 0x18800), ("controller", 0x21000)]:
 		_, _, _, _, x, y, width, height = struct.unpack_from("<8H", pause_data, section + 12); body = section + 0x800

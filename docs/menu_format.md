@@ -3,6 +3,26 @@
 DEMO `0x800AE0D0` draws three untextured Gouraud quads across a 640×480 viewport: RGB `(69,71,255)` from Y 0–128, a gradient to `(207,255,255)` over Y 128–352, then the latter color through Y 480. Source fade multiplies each channel by `fade/128`. `title_background.png` renders these source colors without PS1 dithering.
 The logo occupies `(48,32,544,240)` and uses five adjacent 8-bit strips with CLUT `0x7DC0`. DEMO `0x800AE584` draws four 216×40 entry images at X 212 and Y 272, 312, 352, 392. Selected images use page 10 / CLUT `0x7C00`; unselected images use page 11 / CLUT `0x7C40`. The selected third PAL image reads TRAINING while the unselected image reads TUTORIAL. The cursor uses page 10 / CLUT `0x7C01`, UV `(224,0,32,32)`, with X 172 plus a native sine offset and Y 276 plus the selection offset.
 Original DEMO instructions were executed to capture 23 primitive records, stored locally as `build/menu/native-title-primitives.json`. These confirm the background, logo and selection coordinates. The port preserves vertical scaling and centers this layout in wider windows.
+## Difficulty page
+
+- Gate: confirming Game Start plays `0x81` and reads the halfword `+0x1C` of the game block (`0x8009C804`, DEMO `0x800AD758`). At 0 the game starts at once with difficulty `+0x16` = 1; otherwise title state 3 (DEMO `0x800AD984`) shows the page. Rows offered are 0 to `min(+0x1C, 3)`.
+- `+0x1C` is the highest difficulty a finished game reached. The ending's results (ST54 scene 0x76, `0x800EF314`) store `max(+0x1C, +0x16)` and add 1 to the clear count `+0x1E`. Clearing Easy (0) unlocks nothing, 1 offers two rows, 2 three, 3 or more all four.
+- Storage: save header `+0x134` and `+0x136` (`+0x1C` and `+0x1E`; written at GAME `0x800B0D14` and by the ending's clear save, ST54 `0x800F0704`). Boot clears `+0x1C` (SLES `0x80012CB0`) and takes the maximum over the five saves of the memory card (SLES `0x800134BC`, `0x80013598`); loading a save keeps the larger value (GAME `0x800AE524`), and a new game keeps it.
+- Rows: EASY, NORMAL, HARD, VERY HARD, images on `COMMON/TITLE.BIN` page 12 (selected CLUT `0x7C80`, others `0x7C83`), sizes 120, 192, 128 and 208 by 40 at x 260, 224, 256, 216 and y `272 + 20 * (3 - last row) + 40 * row` (DEMO `0x800AE7A4`). Background and logo stay; the four title entries are not drawn. The cursor is the title cursor at x 184 plus the same sine offset.
+- Input (DEMO `0x800AD984`, `0x800ADAE8`): the page opens on row 0; up and down wrap (`0x80`); Cross or Start confirm (`0x81`); Triangle returns to the title entries with Game Start selected (`0x82`). Confirm requests stage 0x39 with transition `0x26`.
+- Row to difficulty (DEMO `0x800ADA94`): 0, 1, 3, 4.
+- Player initialiser (GAME `0x800C35B0`, table `0x800AE13C`); the difficulty is the digger license and license exams raise it:
+
+| `+0x16` | Life | Item and event flags | Other |
+| --- | --- | --- | --- |
+| 0 | 160 | `0x3D8` (Class C License), `0x3B3` (Accessory Pack) | pack in Buster part slot 0 (`+0x1A8` = 0x1F), Buster stats 7 (`+0x204..+0x207`) |
+| 1 | 80 | `0x3D7` (Class B License) | |
+| 3 | 80 | `0x3D5` (Class S License), `0x225` | |
+| 4 | 80 | `0x3D4` (Class SS License) | |
+
+- The hit point and damage tables follow `+0x16` through GAME `0x800D97B4`.
+- Port: `title_menu.gd` draws the page, `main_menu.gd` keeps `+0x1C` as `native_save_word1C` (highest of the saved games, the running game and the value kept for this run) and applies the kit; `runner_host.gd` mirrors it from the original code and `runner_session.begin` sets `+0x16` before the original initialisers run. The images are exported by `tools/ui.py` (`python tools/assets.py --only ui --task menu`).
+
 The original 12×12 glyph UV table is at SLES `0x800682C4`, with variable advances at `0x8006B8F8` and baseline offsets from `0x800498CC`/`0x80049B24`/`0x80049CFC`. INIT font pixels occupy VRAM X 960–1023 and Y 256–511, overlapping the palette region; the palette section at file `0x8800` must load after the pixels. The exporter emits a bitmap font from the source digits and Latin letters. Pause controls use these glyphs and cropped SUBSCN frame textures; their PC actions are Resume, Options and Main Menu, rather than the full original equipment interface.
 
 The Options screen uses the ninety original SUBSCN primitives and palette atlases. Controller A/B/C remap joypad bindings, View controls mouse inversion, and BGM/SE control separate audio buses. New PC settings default to Normal mouse look; stored choices are preserved. Set Screen offsets UI canvas layers, not the 3D output. Controller Select remains disabled until its seventeen-state recommendation dialog is ported. Lock-on and vibration settings are stored, but their complete gameplay behavior remains unported. Options and Load Game now share the original repeating gear backdrop; the common footer remains unported.

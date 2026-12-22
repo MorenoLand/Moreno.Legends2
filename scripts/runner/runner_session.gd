@@ -81,6 +81,7 @@ func open(stage_name: String, source := DIRECTORY) -> bool:
 func begin(stage_number: int, area: int, story: int, flags := {}, difficulty := 1) -> void:
 	select_archive(stage_number, area, story, flags)
 	machine.put8(0x1F80000D, 0)
+	machine.put8(DIFFICULTY_BYTE, difficulty)  # the player initialiser 0x800C35B0 picks the kit and license flags by it
 	for call in NEW_GAME:
 		machine.call_function(call[0], call[1] if call.size() > 1 else 0)
 	set_difficulty(difficulty)
