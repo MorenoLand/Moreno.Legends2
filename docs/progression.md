@@ -343,3 +343,20 @@ ST56 is entered through the doors of ST40 area 0 and ST43 area 0 (`doors.json`);
 - ST57 scene 0x6E (handler `0x800E7298`, state table `0x800E840C`): state 0 (`0x800E7650`) calls `SLES 0x8001BAC8(0)` (a type 9 command for the stream descriptor table at `0x8006964C`; entry 0 starts `0x36 0x00 0x00 0x10 0xFF 0x80`), state 1 (`0x800E769C`) waits until the word `0x8019E20C` is 10, state 2 (`0x800E76E0`) fades pages in and out from the 16 byte page records at `0x800E8258` (24 records, then 0xFF), sub-state 4 (`0x800E784C`) holds each page until the same word reaches the page time (first 0x16, then +12 or +13 per page). The word belongs to the sound/stream driver block at `0x8019E200`, which `SLES 0x8001C128` ticks and the runner does not run. The host counts scene-clock seconds into it (`runner_host.STREAM_CLOCK`); the unit is inferred from the page spacing against the 30 tick fades and is unverified. With it the scene runs 7701 ticks (5 min 8 s) and ends with the request to ST54. The credits music is not played: ST57 has no music table and the stream descriptor (`0x36`) has no exported audio.
 - ST57's `DAT/ST57.BIN` is a 4096 byte file with only the root section (no model archive): `models.RUNNER_NO_MODELS` lets `runner_stage` return no archive, the manifest then has no `models` entry and `runner_host._model_index` returns no model.
 - Walk-falls listed in the regression sweep for ST02, ST03, ST49 and ST52 are blind-walk results in scene-only stages whose areas the cutscenes drive; ST52 now runs its scene through the original code.
+
+## Exits that only exist in a story state
+
+Door contacts come from collision boxes of kind >= 0x100 whose centre equals the route record's xyz (GAME `0x800B8588`, matched at `0x800B7B38`-`0x800B8460`; jump table of the types at `0x800AD35C`, box types 15 automatic, 16 message). These exits have no contact in the base collision; the area initialiser adds it.
+
+| Exit | State | Source |
+| --- | --- | --- |
+| ST0B:1 -> ST2D:0 | byte14 >= 16 | handler `0x800E7834` (table `0x800EEF88`) registers 7 records at `0x800EF0B8` through GAME `0x800C0818` (`0x800E7868`); the last (`0x800EF130`) is a class 0x19 lift pad. `0x800E75B0` selects variant 1 of tile (63,64), which removes message box 9. |
+| ST0D:0 -> ST0F:0 | byte14 != 0, or flag 0x5E1 or 0x5E2 | ST0DT `0x800EEA3C..0x800EEB14` (variant 1 of tile (89,59), carried by `mine_quest.json`). |
+| ST0E:1 -> ST0D:1 | byte14 >= 16 | `0x800E73E4`, variant 1 of tile (41,69): type 15 contact. |
+| ST10:0 -> ST04:1 | byte14 not 0 or 1 | `0x800E7664` / `0x800E76AC`, variant 1 of tiles (68,37), (68,38): type 11 contact. |
+| ST29:1 -> ST3C:4 | byte14 >= 13 | `0x800E7820`, variant 1 of tile (64,73): type 3 contact. |
+| ST3C:2 -> ST26:0 | after the boss, or byte14 >= 13 | handlers `0x800E8508` state 2 and `0x800E8934` register the class 0x19 pad record `0x800FE61C`; `0x800E82C0..0x800E8384` / `0x800E8664..0x800E8728` select variant 1 of the four centre tiles. |
+
+`world.STORY_VARIANTS` and `AREA_*_VARIANTS[("ST3C", 2)]` export the variants; `world.scripted_lift_pads` adds the handler-registered pads of `scripted_actors.json` to `mine_lifts.json`. The ST3C floor follows the placement state the runner writes (`runner_host._sync_placements`). A change of stage drops the previous stage's runner host before the new one attaches (`runner_host.attach`), and `mine_quest` opens the ST0D entrance although the stage is runner-run.
+
+Also variant only, not exported: ST17:0 area initialiser `0x800E7770` selects variant 2 of tile (60,62) (type 6 contact) at byte14 >= 7; ST17:0 -> ST04:1 works through the 0.5 m panel fallback.

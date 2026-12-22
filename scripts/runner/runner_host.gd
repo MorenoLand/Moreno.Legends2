@@ -33,6 +33,7 @@ const START_TICKS := 3
 const FIELD_IDLE := 0x200
 const FIELD_RUNNING := 0x203
 const REQUEST := 0x80078D08
+const DOOR_LATCH := 0x700  # set by a door contact (GAME 0x800B8508) and cleared by the stage's door scene (ST0F 0x800FC03C), which the port leaves by changing the stage
 ## How far below the hands a carried block starts (metres; negative: its base rests above the hands, over the head).
 const CARRY_DROP := -0.12
 const LIFE := 0x70
@@ -156,6 +157,10 @@ static func attach(parent: Node3D, stage_name: String, area_index: int, context:
 	if gameplay == null or parent != _level_of(gameplay, stage_name, area_index):
 		return
 	var existing := gameplay.get_node_or_null("RunnerHost")
+	if existing != null and existing.stage != stage_name:
+		existing.name = "RunnerHostLeaving"
+		existing.queue_free()
+		existing = null
 	if existing != null:
 		existing.level_loaded(parent, area_index)
 		return
@@ -238,6 +243,7 @@ func _loaded(opened := true) -> void:
 	for scene in manifest["attach"]["port_scenes"]:
 		session.hle.bridge.blocked_scenes[int(scene)] = true
 	var flags: Dictionary = gameplay.native_context.get("event_flags", {})
+	for latch in [DOOR_LATCH, str(DOOR_LATCH)]: flags.erase(latch)
 	area = int(gameplay.get_meta("runner_start_area", area))
 	_read_animations(str(manifest["models_directory"]), animations)
 	if manifest.has("bank1"):

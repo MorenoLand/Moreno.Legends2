@@ -14,6 +14,8 @@ static func apply_placements(room: Node3D, entries: Array, context: Dictionary) 
 				meshes.append(state_node.mesh); state_node.get_parent().remove_child(state_node); state_node.free()
 			base.set_meta("placement_state_meshes", meshes); continue
 		if entry.has("runtime"): base.set_meta("runtime_variant_mesh", alternate.mesh)
+		elif entry.has("predicate"):
+			if preload("res://scripts/world/actors/native_props.gd")._conditions_met(entry["predicate"]["all"], context, -1): base.mesh = alternate.mesh
 		elif int(entry["variant_when_set"] if _flag(context, int(entry["event_flag"])) else entry["variant_when_clear"]) == int(entry["variant"]): base.mesh = alternate.mesh
 		alternate.get_parent().remove_child(alternate); alternate.free()
 static func apply_runtime(room: Node3D, node_name: String) -> void:

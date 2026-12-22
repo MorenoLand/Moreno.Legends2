@@ -227,6 +227,10 @@ static func _spawn_set_enabled(spawn_set: Dictionary, native_context: Dictionary
 	return not conditions.is_empty() or not parent_set.is_empty()
 static func _conditions_met(conditions: Array, native_context: Dictionary, area: int) -> bool:
 	for condition: Dictionary in conditions:
+		if bool(condition.get("negate", false)) and str(condition.get("kind", "")) != "native_save_byte_equals":
+			var plain := condition.duplicate(); plain.erase("negate")
+			if _conditions_met([plain], native_context, area): return false
+			continue
 		match str(condition.get("kind", "")):
 			"stage_state_byte_equals":
 				if not native_context.has("native_save_byte14") or int(native_context["native_save_byte14"]) != int(condition.get("value", -1)): return false
@@ -267,7 +271,7 @@ static func _attach_native_source(node: Node3D, stage: String, area: int, entry:
 	if entry.has("native_chest"): _attach_chest(node, entry)
 	if entry.has("native_proximity_message"): _attach_proximity(node, entry)
 	if entry.has("native_ice_block"): _attach_ice(node, stage, entry)
-	if int(entry.get("class", -1)) == 0x19 and stage != "ST0F": _attach_lift(node)
+	if int(entry.get("class", entry.get("actor_class", -1))) == 0x19 and stage != "ST0F": _attach_lift(node)
 	if int(entry.get("actor_class", -1)) == 0x6F and stage != "ST0F" and entry.has("native_interaction"): _attach_refractor(node, entry)
 	if str(entry.get("role", "")) == "bridge_steering_wheel": node.add_to_group("flutter_steering_wheels")
 	if int(entry.get("native_resource_flags", -1)) == 0x3020: node.add_to_group("parked_flutter_hulls")

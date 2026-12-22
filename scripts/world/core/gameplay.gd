@@ -1165,7 +1165,7 @@ func _lift_for(route: Dictionary) -> Node:
 	var lift: Variant = route.get("native_lift", null)
 	if not lift is Dictionary: return null
 	for node: Node in get_tree().get_nodes_in_group("native_mine_lifts"):
-		if is_instance_valid(node) and is_ancestor_of(node) and str(node.get_meta("native_actor_source", {}).get("source_ram", "")).to_lower() == str(lift["pad_ram"]): return node.get_meta("native_item_controller")
+		if is_instance_valid(node) and is_ancestor_of(node) and str(node.get_meta("native_actor_source", {}).get("source_ram", node.get_meta("native_actor_source", {}).get("source_record_ram", ""))).to_lower() == str(lift["pad_ram"]): return node.get_meta("native_item_controller")
 	return null
 func _story_routes(list: Array) -> Array:
 	var story := int(native_context.get("native_save_byte15", native_context.get("native_save_byte14", 0))); var result: Array = []

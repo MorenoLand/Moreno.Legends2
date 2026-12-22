@@ -28,6 +28,15 @@ RUINS_LID_SOURCE = "ST19T area 1 handler 0x800E7C94 (story table 0x800F60F4 row 
 AREA_PLACEMENT_VARIANTS[("ST19", 1)] = [{"tile": tile, "event_flag": 0x3DA, "variant_when_set": 1, "variant_when_clear": 0, "item": "ruins lid", "overlay_words": RUINS_LID_WORDS, "source": RUINS_LID_SOURCE} for tile in ([63, 63], [64, 63], [63, 64], [64, 64])]
 AREA_COLLISION_VARIANTS[("ST19", 1)] = [{"tile": tile, "variant": 1, "predicate": {"all": [{"kind": "native_event_flag", "id": 0x3DA, "set": True}]}, "overlay_words": RUINS_LID_WORDS, "source": RUINS_LID_SOURCE} for tile in ([63, 63], [64, 63], [63, 64], [64, 64])]
 for _area, _rule in POKTE_HOUSE_RULES.items(): AREA_COLLISION_VARIANTS[("ST25", _area)] = [{"tile": list(tile), "variant": 2, "predicate": {"all": [{"kind": "native_save_byte_equals", "key": f"native_placement_state_ST25_{placement}", "default": 0, "value": 2}]}, **_rule} for tile, placement in POKTE_HOUSES]  # the ruin variant keeps no door or wall boxes; the runner host mirrors the placement state into the context key
+STORY_VARIANTS = (("ST0B", 1, ([63, 64],), 16, "church lift", {0x800E755C: 0x2C420010, 0x800E75B0: 0x0C030043, 0x800E75B4: 0x24050001}, "ST0BT area 1 initialiser: byte14 >= 16 -> GAME 0x800C010C(tile (63,64), 1) at 0x800E75B0"), ("ST0E", 1, ([41, 69],), 16, "cave entrance", {0x800E7390: 0x2C420010, 0x800E73E4: 0x0C030043, 0x800E73E8: 0x24050001}, "ST0ET area 1 initialiser: byte14 >= 16 -> GAME 0x800C010C(tile (41,69), 1) at 0x800E73E4"), ("ST10", 0, ([68, 37], [68, 38]), 2, "craft hatch", {0x800E753C: 0x24020001, 0x800E7540: 0x1462002E, 0x800E7664: 0x0C030043, 0x800E7668: 0x24050001, 0x800E76A8: 0x24050001, 0x800E76AC: 0x0C030043}, "ST10T area 0 initialiser: byte14 not 0 or 1 -> GAME 0x800C010C(tiles (68,37) and (68,38), 1) at 0x800E7664 and 0x800E76AC"), ("ST29", 1, ([64, 73],), 13, "gate", {0x800E77CC: 0x2C42000D, 0x800E7820: 0x0C030043, 0x800E7824: 0x24050001}, "ST29T area 1 initialiser: byte14 >= 13 -> GAME 0x800C010C(tile (64,73), 1) at 0x800E7820"))
+for _stage, _area, _tiles, _story, _item, _words, _source in STORY_VARIANTS:
+	_predicate = {"all": [{"kind": "stage_state_byte_range", "minimum": _story, "maximum": 255}]}
+	AREA_COLLISION_VARIANTS[(_stage, _area)] = [{"tile": tile, "variant": 1, "predicate": _predicate, "overlay_words": _words, "source": _source} for tile in _tiles]
+	AREA_PLACEMENT_VARIANTS[(_stage, _area)] = [{"tile": tile, "item": _item, "predicate": _predicate, "overlay_words": _words, "source": _source} for tile in _tiles]
+RUIN_GATE_WORDS = {0x800E825C: 0x2C42000D, 0x800E82C0: 0x0C030043, 0x800E8304: 0x0C030043, 0x800E8344: 0x0C030043, 0x800E8384: 0x0C030043, 0x800E8664: 0x0C030043, 0x800E86A8: 0x0C030043, 0x800E86E8: 0x0C030043, 0x800E8728: 0x0C030043}
+RUIN_GATE_SOURCE = "ST3CT area 2: handler 0x800E8508 state 2 (after the boss) and the initialiser at byte14 >= 13 call GAME 0x800C010C(tile, 1) on the four centre tiles (0x800E82C0..0x800E8384, 0x800E8664..0x800E8728)"
+AREA_PLACEMENT_VARIANTS[("ST3C", 2)] = [{"tile": tile, "item": "ruin gate floor", "states": 2, "runtime": "placement_state", "state_key": f"native_placement_state_ST3C_{placement}", "overlay_words": RUIN_GATE_WORDS, "source": RUIN_GATE_SOURCE} for tile, placement in (([63, 63], 25), ([64, 63], 26), ([63, 64], 21), ([64, 64], 22))]
+AREA_COLLISION_VARIANTS[("ST3C", 2)] = [{"tile": rule["tile"], "variant": 1, "predicate": {"all": [{"kind": "native_save_byte_equals", "key": rule["state_key"], "default": 0, "value": 1}]}, "overlay_words": RUIN_GATE_WORDS, "source": RUIN_GATE_SOURCE} for rule in AREA_PLACEMENT_VARIANTS[("ST3C", 2)]]
 def check_overlay_words(overlay, words, label):
 	for address, expected in words.items():
 		actual = struct.unpack_from("<I", overlay, 48 + address - 0x800E7000)[0]
@@ -775,7 +784,7 @@ def export_geometry(input_dir, output_dir, stages):
 					states = variant_rule.get("states", 2)
 					if (((header >> 24) & 3) + 1 if states > 2 else variant_count) != states or variant != 0: raise ValueError(f"{stage_name} area {area_index:02d} placement {placement_id} is not a {states}-variant placement")
 					for state in range(1, states): variant_pointer = read_u16(stage.data, stage.base + (directory & 0xffff) * 4 + state * 12); variant_groups = stage.model(variant_pointer); glb.instance(f"{node_name}_variant_{state}", variant_pointer, variant_groups, translation, stage.face_metadata[variant_pointer])
-					variant_manifest.append({"placement": placement_id, "model": model_id, "item": variant_rule["item"], "base_node": node_name, "base_variant": 0, "variant_node": node_name + "_variant_1", "variant": 1, **({"event_flag": variant_rule["event_flag"], "variant_when_set": variant_rule.get("variant_when_set", 0), "variant_when_clear": variant_rule.get("variant_when_clear", 1)} if "event_flag" in variant_rule else {"runtime": variant_rule["runtime"]}), "tile": variant_rule["tile"], "source": variant_rule["source"], **({"states": states, "state_nodes": [f"{node_name}_variant_{state}" for state in range(1, states)], "state_key": variant_rule["state_key"]} if states > 2 else {})})
+					variant_manifest.append({"placement": placement_id, "model": model_id, "item": variant_rule["item"], "base_node": node_name, "base_variant": 0, "variant_node": node_name + "_variant_1", "variant": 1, **({"event_flag": variant_rule["event_flag"], "variant_when_set": variant_rule.get("variant_when_set", 0), "variant_when_clear": variant_rule.get("variant_when_clear", 1)} if "event_flag" in variant_rule else {"predicate": variant_rule["predicate"]} if "predicate" in variant_rule else {"runtime": variant_rule["runtime"]}), "tile": variant_rule["tile"], "source": variant_rule["source"], **({"states": states, "state_nodes": [f"{node_name}_variant_{state}" for state in range(1, states)], "state_key": variant_rule["state_key"]} if "state_key" in variant_rule else {})})
 			file_name = f"area_{area_index:02d}.glb"; bounds = glb.save(stage_dir / file_name); area_manifest = {"index": area_index, "name": display_name.removeprefix(family + " ").removeprefix("- ") if display_name and family else display_name or "Area %02d" % area_index, "file": file_name, "placements": len(placement_ids), "models": len(glb.meshes), "quads": quads, "bounds": bounds, "native_map_code": {"stage": int(stage_name[2:], 16), "area": area_index}, "terrain_source": ground_binding, "native_map_face_flags_in_alpha": True, "placement_streams": placement_streams}
 			if variant_manifest: area_manifest["placement_variants"] = variant_manifest
 			if area_banks: area_manifest["texture_state"] = {"source_order": [{"file": f"DAT/{texture_path.name}", "file_id": 254, "sha256": digest(texture_bytes), "source": f"GAME0x800BA600 default {stage_name} root/T loader"}, *[{"file": f"DAT/{bank['file']}", "file_id": bank["file_id"], "sha256": item["sha256"], "source": bank["source"]} for bank, item in zip(area_banks, loaded_banks[1:])]], "applied_in_vram_order": True}
@@ -823,7 +832,7 @@ def native_hinged_door_bindings(data):
 	return result
 
 def export_routes(dat_dir, output_dir, stages):
-	result = {}; manifests = {}
+	result = {}; manifests = {}; exported = {}
 	for stage in stages:
 		routes = []; unresolved_areas = {}; data = (dat_dir / (stage + "T.BIN")).read_bytes(); discovered = native_area_tables(data); candidates = {item["pointer_ram"] for item in discovered["routes"]}; native_areas = [int(entry["index"]) for entry in json.loads((output_dir / stage / "manifest.json").read_text())["areas"]]; binding = {"routes": next(iter(candidates)), "areas": native_areas} if len(candidates) == 1 else None
 		if binding:
@@ -881,7 +890,9 @@ def export_routes(dat_dir, output_dir, stages):
 		manifest = {**previous, "stage": stage, "binding_status": "partial" if binding and unresolved_areas else "bound" if binding else "unbound", "source": {**previous.get("source", {}), "file": f"DAT/{stage}T.BIN", "sha256": digest(data), "area_route_pointer_ram": hex(binding["routes"]) if binding else None, "active_pointer_ram": "0x80078FA4", "native_table_writers": discovered["routes"], "native_actor_tables": discovered["actors"], "unresolved_areas": unresolved_areas, "unresolved": None if binding else "No unique source area-table assignment to 0x80078FA4", "record_stride": 24, "consumer": "GAME0x800B7B38-0x800B7E74", "lock_consumer": "GAME0x800B89B4", "transition_consumer": "GAME0x800B8A2C", "native_contact": "xyz matches collision contact0x800E0BCC; heading difference within[-0x200,0x200)", "runtime_interaction": "PC interaction requires a nearby door face and native heading; destinationY=-1 resolves room collision floor"}, "area_transitions": routes, "map_interactions": map_interactions}; manifests[stage] = manifest; result[stage] = routes
 	for stage, routes in result.items():
 		for route in routes:
-			other = result.get(route["destination_stage"])
+			destination = route["destination_stage"]; other_path = output_dir / destination / "doors.json"
+			if destination not in result and destination not in exported: exported[destination] = json.loads(other_path.read_text(encoding="utf-8")).get("area_transitions", []) if other_path.is_file() else []
+			other = result.get(destination, exported.get(destination))
 			reciprocal = next((candidate for candidate in other or [] if candidate["source_area"] == route["destination_area"] and candidate["destination_stage"] == stage and candidate["destination_area"] == route["source_area"]), None); route["reciprocal_native_route"] = reciprocal is not None
 			if stage in STAGES and route["destination_stage"] not in STAGES and reciprocal is not None:
 				reverse = next(candidate for candidate in other if candidate["source_area"] == route["destination_area"] and candidate["destination_stage"] == stage and candidate["destination_area"] == route["source_area"]); center, axis = route_center(route, reverse, True); _, faces = room_faces(output_dir, stage, route["source_area"]); route["source_panel"] = select_panel(faces, center, axis)
@@ -1013,8 +1024,14 @@ def export_dungeon_lifts(dat_dir=None, stages=None):
 	dat_dir = Path(dat_dir or ROOT / "build/disc-assets/DAT"); manifest = json.loads((ROOT / "assets/stage_props/manifest.json").read_text(encoding="utf-8"))["stages"]; written = {}
 	for stage, entry in manifest.items():
 		if stages and stage not in stages: continue
-		overlay_path = dat_dir / (stage + "T.BIN")
-		if overlay_path.is_file() and any(item["class"] == 0x19 for item in entry.get("instances", [])) and export_stage_lifts(stage, overlay_path.read_bytes(), entry["instances"]) is not None: written[stage] = sum(item["class"] == 0x19 for item in entry["instances"])
+def scripted_lift_pads(stage, instances):
+	"""Class 0x19 pads an area handler registers itself (GAME 0x800C0818), which no stage actor table lists."""
+	path = ROOT / "assets/levels" / stage / "scripted_actors.json"; seen = {item["source_ram"] for item in instances}; pads = {}
+	for item in json.loads(path.read_text(encoding="utf-8")).get("instances", []) if path.is_file() else []:
+		if item.get("actor_class") == 0x19 and item.get("record_type") == 0x60 and item["source_record_ram"] not in seen: pads[item["source_record_ram"]] = {"class": 0x19, "area": item["area_index"], "source_ram": item["source_record_ram"], "source_bytes": item["source_bytes_hex"], "position_raw": item["transform_raw"][:3], "yaw_raw": item["transform_raw"][3], "model_index": item["model_index"]}
+	return list(pads.values())
+		overlay_path = dat_dir / (stage + "T.BIN"); instances = entry.get("instances", []) + scripted_lift_pads(stage, entry.get("instances", []))
+		if overlay_path.is_file() and any(item["class"] == 0x19 for item in instances) and export_stage_lifts(stage, overlay_path.read_bytes(), instances) is not None: written[stage] = sum(item["class"] == 0x19 for item in instances)
 	return {"stages": written}
 ICE_CODE = (("update", "28b71d3cf2", 56), ("init", "9643656817", 88), ("idle", "3bac00d6c7", 300), ("fall", "669c335ba4", 48), ("free", "b6ada52ddf", 8), ("sparkle", "12f6f1fbf5", 112), ("break_cracked", "645b85718a", 109), ("break_large", "58a12fe923", 172), ("break_ice", "8e944bac95", 107))
 def ice_block_profile(stage, overlay, actor_class, state):

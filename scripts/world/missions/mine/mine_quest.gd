@@ -28,7 +28,7 @@ func _physics_process(delta: float) -> void:
 		popups = null
 		if catalogs.has(stage) and not preload("res://scripts/world/actors/native_props.gd").runner_owned(stage): _enter()
 		return
-	if not catalogs.has(stage) or preload("res://scripts/world/actors/native_props.gd").runner_owned(stage): return
+	if not catalogs.has(stage) or preload("res://scripts/world/actors/native_props.gd").runner_owned(stage) and not (stage == "ST0D" and area == 0): return
 	elapsed += delta * 25.0
 	while elapsed >= 1.0 and not busy:
 		elapsed -= 1.0

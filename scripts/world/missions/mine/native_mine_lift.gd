@@ -33,7 +33,7 @@ static func attach_all(gameplay: Node, root: Node3D) -> void:
 	for node: Node3D in root.find_children("*", "Node3D", true, false): attach(gameplay, node)
 static func attach(gameplay: Node, node: Node3D) -> void:
 	var source: Dictionary = node.get_meta("native_actor_source", {}); var profile := profile_for(str(node.get_meta("native_stage", "")))
-	if profile.is_empty() or int(source.get("class", -1)) != 0x19 or node.has_meta("native_item_controller"): return
+	if profile.is_empty() or int(source.get("class", source.get("actor_class", -1))) != 0x19 or node.has_meta("native_item_controller"): return
 	for _frame in 120:
 		if not (gameplay.get("routes") as Array).is_empty(): break
 		await gameplay.get_tree().process_frame
@@ -51,7 +51,7 @@ static func arrival_point(gameplay: Node, root: Node3D, route: Dictionary, area:
 		if int(controller.lift["area"]) == area and int(position[0]) == int(raw[0]) and absi(int(position[1]) - int(raw[1])) <= 1 and int(position[2]) == int(raw[2]): return node.global_position + Vector3.UP * (-float(controller.data["hitbox_raw"][2]) / 256.0 + 0.05)
 	return Vector3.INF
 func configure(gameplay: Node, target: Node3D, entry: Dictionary, profile: Dictionary) -> bool:
-	host = gameplay; actor = target; stage = str(profile["stage"]); data = profile["pad"]; ride = profile["ride"]; var address := str(entry.get("source_ram", "")).to_lower()
+	host = gameplay; actor = target; stage = str(profile["stage"]); data = profile["pad"]; ride = profile["ride"]; var address := str(entry.get("source_ram", entry.get("source_record_ram", ""))).to_lower()
 	for candidate: Dictionary in profile["lifts"]:
 		if str(candidate["source_ram"]).to_lower() == address: lift = candidate
 	if lift.is_empty(): return false
