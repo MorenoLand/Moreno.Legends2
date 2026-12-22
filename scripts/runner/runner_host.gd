@@ -71,6 +71,10 @@ var reload_area := -1
 ## Pages of the credits stream already in video memory (ST57: the stream carries the page pictures between its sound chunks).
 var pages_shown := 0
 const STORY_BYTE := 0x8009C7FD
+## The original camera record: its state word (+4) is 2 while a conversation holds the camera on the target at +0xE0 (SLES 0x80016958) and leaves 2 when the conversation ends (0x80016A00).
+const TALK_CAMERA := 0x8007D010
+const TALK_HELD := 2
+var talk_camera: Node3D
 const MENU_SCENES := [0x08, 0x30, 0x74]  # shop (flag 0x6FF), item development (flag 0x6FD) and Roll's diary (flag 0x690): the port's own menus play them in every stage
 const BANK_POINTER := 0x1F800074
 ## The map's placement table (4 + 8 bytes per placement; byte +3 low bits are the placement state GAME 0x800C010C writes and 0x800C00D4 reads).
@@ -632,6 +636,7 @@ func _tick(batch := 1) -> void:
 		last_committed = committed
 		gameplay.native_context["native_save_byte14"] = committed
 	_hold_block(machine)
+	_sync_talk_camera(machine)
 	_forward_hits()
 	_bridge_segments()
 	_sync_actors()
@@ -1376,6 +1381,32 @@ func _fade_xa(speed: int) -> void:
 func _close_window(window: int) -> void:
 	if is_instance_valid(race_clock) and window in [race_clock_window, -1]: race_clock.queue_free()
 	closing.append(window)
+
+## Gives a conversation of the original code the port's talk camera, which the camera command (FB 15) and the player's visibility command (FB 2C) of its messages drive.
+func _sync_talk_camera(machine: Machine) -> void:
+	var state := machine.u32(TALK_CAMERA + 4)
+	if is_instance_valid(talk_camera):
+		if state != TALK_HELD and not talk_camera.returning: _return_talk_camera(state == 0 or state == 0x202)
+		return
+	var target := machine.u32(TALK_CAMERA + 0xE0)
+	if state != TALK_HELD or target == 0 or scene_mode or is_instance_valid(gameplay.data_talk_camera): return
+	var point := Node3D.new()
+	level.add_child(point)
+	point.position = Vector3(-machine.s16(target + 2), -machine.s16(target + 6), machine.s16(target + 10)) / 256.0
+	talk_camera = preload("res://scripts/world/actors/native_talk_camera.gd").new()
+	gameplay.add_child(talk_camera)
+	talk_camera.configure(gameplay.player, point)
+	talk_camera.tree_exiting.connect(point.queue_free)
+	gameplay.data_talk_camera = talk_camera
+
+func _return_talk_camera(cancelled: bool) -> void:
+	var used := talk_camera
+	used.begin_return(cancelled)
+	await used.wait_until_ready()
+	if not is_instance_valid(used): return
+	used.finish()
+	if is_instance_valid(gameplay) and gameplay.data_talk_camera == used: gameplay.data_talk_camera = null
+	if talk_camera == used: talk_camera = null
 
 func _message(window: int, bank: int, index: int) -> void:
 	var record := WINDOWS + window * 128
