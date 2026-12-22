@@ -116,7 +116,7 @@ func _ready() -> void:
 		return
 	$HUD.visible = true
 	player.set_physics_process(false)
-	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+	var manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(JSON.parse_string(FileAccess.get_file_as_string(manifest_path)), native_context)
 	if not manifest is Dictionary or not manifest.has("areas"):
 		push_error("Missing extracted level manifest: " + manifest_path)
 		preparation_finished = true
@@ -1207,7 +1207,7 @@ func _load_room_stage_data(stage: String) -> bool:
 	if room_stream == null or not room_stream.has_stage(stage) or not await AssetStore.ensure_stage(stage): return false
 	var stage_path := "res://assets/levels/%s/manifest.json" % stage
 	if not FileAccess.file_exists(stage_path): return false
-	var stage_manifest: Variant = await room_stream.read_json_threaded(stage_path)
+	var stage_manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(await room_stream.read_json_threaded(stage_path), native_context)
 	if not stage_manifest is Dictionary or not stage_manifest.has("areas"): return false
 	var route_path := "res://assets/levels/%s/doors.json" % stage; var route_data: Variant = await room_stream.read_json_threaded(route_path); var actor_path := "res://assets/levels/%s/npcs.json" % stage; var actor_data: Variant = await room_stream.read_json_threaded(actor_path); var models := {}
 	if actor_data is Dictionary:
@@ -1510,7 +1510,7 @@ func _change_stage(stage: String) -> bool:
 	if not await AssetStore.ensure_stage(stage): return false
 	var path := "res://assets/levels/%s/manifest.json" % stage
 	if not FileAccess.file_exists(path): return false
-	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(JSON.parse_string(FileAccess.get_file_as_string(path)), native_context)
 	if not manifest is Dictionary or not manifest.has("areas"): return false
 	stage_events[manifest_path.get_base_dir().get_file()] = event_flags.duplicate()
 	event_flags = stage_events.get(stage, {}).duplicate()

@@ -339,7 +339,7 @@ def export_depth_cue(dat_dir=None, output_dir=None, stages=None):
 	for stage in sorted(set(stages or [path.stem for path in dat_dir.glob("ST??.BIN")])):
 		root_path = dat_dir / (stage + ".BIN"); overlay_path = dat_dir / (stage + "T.BIN")
 		if not root_path.is_file() or not overlay_path.is_file(): continue
-		stage_data = Stage(root_path.read_bytes())
+		stage_data = Stage(root_path.read_bytes()); archived = [(Stage((dat_dir / f"{rule[0]}.BIN").read_bytes()), rule[2]) for rule in STAGE_ARCHIVES.get(stage, []) if rule[0] != stage]
 		try: cue = map_depth_cue_info(overlay_path.read_bytes(), exe_code, exe_load, len(stage_data.grids))
 		except ValueError as error: result["unresolved"][stage] = str(error); continue
 		if stage == "ST0D":
@@ -352,9 +352,11 @@ def export_depth_cue(dat_dir=None, output_dir=None, stages=None):
 				profile["background"] = {"mode": "solid", "rgb": list(struct.pack("<I", colors[0])[:3]), "source_call": "ST0DT800E7200->GAME800BEF64", "source_table": "0x800F0004", "source_bands": hex(pointer), "draw_source": "GAME800BEFB8..800BF164, 32-pixel Gouraud bands"}
 				binding = map_config_info(background_overlay, int(profile["area"])); offsets = [value & 65535 for value in binding["palette_offsets"]]
 				if len(offsets) != 32 or offsets != [0] * 10 + [1] * 3 + [2] * 3 + [3] * 2 + [4] * 2 + [5] * 2 + [6] + [7] * 9: raise ValueError("ST0D native depth palette table changed")
-				variants = sorted(set(offsets)); geometry = stage_data.area(int(profile["area"])); tiles, placements = geometry; groups = terrain_groups(tiles, binding, stage_data.placements); materials = set(groups)
-				for placement in placements:
-					_, model, flags, _, _, _ = stage_data.placements[placement]; _, _, directory = stage_data.directories[model]; variant = flags & 3; model_pointer = read_u16(stage_data.data, stage_data.base + (directory & 65535) * 4 + variant * 12); materials.update(stage_data.model(model_pointer))
+				variants = sorted(set(offsets)); materials = set()
+				for source in [stage_data, *(other for other, areas in archived if int(profile["area"]) in areas)]:
+					tiles, placements = source.area(int(profile["area"])); materials.update(terrain_groups(tiles, binding, source.placements))
+					for placement in placements:
+						_, model, flags, _, _, _ = source.placements[placement]; _, _, directory = source.directories[model]; variant = flags & 3; model_pointer = read_u16(source.data, source.base + (directory & 65535) * 4 + variant * 12); materials.update(source.model(model_pointer))
 				atlases = {}
 				for (clut, tpage), _, _ in sorted(materials):
 					name = f"clut_{clut:04x}_page_{tpage:04x}"; target = output_dir / stage / "palette_fog" / (name + ".png")
@@ -369,6 +371,14 @@ def export_depth_cue(dat_dir=None, output_dir=None, stages=None):
 				flags = read_u16(tile, 0)
 				if flags == 0xFFFF or not flags & 0x8000 or flags & 0x4000: continue
 				cells.setdefault(str(flags & 0x7FF), []).append([(x << 9) - 0x7F00, (z << 9) - 0x7F00])
+			for source, areas in archived:
+				if area["area"] not in areas: continue
+				ids = base_placement_ids(stage_data, source, area["area"])
+				for (x, z), tile in sorted(source.area(area["area"])[0].items()):
+					flags = read_u16(tile, 0); cell = [(x << 9) - 0x7F00, (z << 9) - 0x7F00]
+					if flags == 0xFFFF or not flags & 0x8000 or flags & 0x4000: continue
+					known = cells.setdefault(str(ids.get(flags & 0x7FF, flags & 0x7FF)), [])
+					if cell not in known: known.append(cell)
 			area["visibility"]["placement_cells"] = cells; area["visibility"]["cell_center_source"] = "SLES27C08..27C24:cellX/Z*512-0x7F00"; area["visibility"]["test_plane_source"] = "SLES27B10..27B54:cameraNativeY+(sin(-cameraPitch)*(tileRange+1)>>4)"; area["visibility"]["placement_gate_source"] = "SLES26E08..26E28 clears visibility flags;27E38 dispatch marks referenced placements from visible cells;2F0F4..2F100 draws only marked records"; area["visibility"]["runtime_adapters"] = ["Godot camera transforms feed the native per-cell depth test; the native integer GTE transform is not emulated.", "Combined terrain geometry reconstructs512-unit cell centers from its local x/z fragment coordinates.", "Mode0/1 near-square and yaw-dependent far scan bands use the original integer LUT and division rules; mode2/3 traversal and model directionalLOD selection remain separate."]
 		path = output_dir / stage / "lighting.json"; lighting = json.loads(path.read_text()) if path.is_file() else {"sources": {"stage_overlay": {"file": "build/disc-assets/DAT/" + overlay_path.name, "sha256": hashlib.sha256(overlay_path.read_bytes()).hexdigest()}}, "native_color_pipeline": {}}
 		lighting.setdefault("native_color_pipeline", {})["depth_cue"] = cue; path.parent.mkdir(parents=True, exist_ok=True); write_output(path, json.dumps(lighting, indent=2) + "\n"); result["stages"][stage] = len(cue["area_parameters"])
@@ -500,11 +510,11 @@ def export_floor_shapes(path, variants=None):
 		result[str(area)] = {"grid": {"%d:%d" % coordinates: list(data) for coordinates, data in tiles.items()}, "boxes": boxes, "walls": wall_rects, "wall_source": "GAME0x800B36E8/0x800B13FC: cell flags&0x4800!=0x800 and flags&0x400 block actor classes with mask&3 (player=1,friendly=2; enemy 4 and 8 pass) via shape0 box y+-0x4000; class mask GAME0x800B786C", "source": "SLES0x80038D20 placement collision directory; GAME0x800B13FC floor selector; GAME0x800B5658 shape0 footprint"}
 	return result
 
-def floor_collision_manifest(path):
-	path = Path(path); result = {area: {"boxes": source["boxes"], "walls": source["walls"], "wall_source": source["wall_source"], "source": source["source"], "slope_source": "GAME0x800B1C48;kind10:+Z,11:-Z,12:+X,13:-X;B1EA8 integer interpolation;B2868 upper surface"} for area, source in export_floor_shapes(path).items()}
+def floor_collision_manifest(path, stage_id=None, overlay_path=None):
+	path = Path(path); stage_id = stage_id or path.stem.upper(); overlay_path = overlay_path or path.with_name(stage_id + "T.BIN"); result = {area: {"boxes": source["boxes"], "walls": source["walls"], "wall_source": source["wall_source"], "source": source["source"], "slope_source": "GAME0x800B1C48;kind10:+Z,11:-Z,12:+X,13:-X;B1EA8 integer interpolation;B2868 upper surface"} for area, source in export_floor_shapes(path).items()}
 	for (stage_name, area), rules in AREA_COLLISION_VARIANTS.items():
-		if stage_name != path.stem.upper(): continue
-		stage = Stage(path.read_bytes()); tiles, _ = stage.area(area); overlay = path.with_name(stage_name + "T.BIN").read_bytes()
+		if stage_name != stage_id: continue
+		stage = Stage(path.read_bytes()); tiles, _ = stage.area(area); overlay = overlay_path.read_bytes()
 		for rule in rules:
 			check_overlay_words(overlay, rule["overlay_words"], stage_name + " collision variant"); placement = read_u16(tiles[tuple(rule["tile"])], 0) & 0x7FF; alternate = export_floor_shapes(path, {placement: rule["variant"]})[str(area)]["boxes"]
 			result[str(area)].setdefault("placement_variants", []).append({"placement": placement, "variant": rule["variant"], "predicate": rule["predicate"], "boxes": [record for record in alternate if record["placement"] == placement], "source": rule["source"]})
@@ -753,12 +763,20 @@ def export_texture_library(source_dir, output_dir):
 			entries.append(entry)
 		if entries: write_output(directory / "manifest.json", json.dumps({"textures": entries}, indent=2), encoding="utf-8"); result.extend(entries)
 	return result
+STAGE_ARCHIVES = {"ST0D": [("ST0D01", "ST0DT", (0, 1), 15, 255, None)], "ST0E": [("ST0E02", "ST0E02T", (0, 1, 2), 15, 15, 0x5A1)], "ST11": [("ST11", "ST1101T", (0,), 2, 255, None)], "ST1D": [("ST1D", "ST1D01T", (0, 1, 2), 2, 255, None)], "ST1F": [("ST1F02", "ST1F02T", (0,), 17, 255, None)]}  # archive, overlay, areas whose map differs from the default pair, story byte range and flag of the selectors in GAME 0x800DC188 (see docs/progression.md, "Stage archives by story")
+def base_placement_ids(base, stage, area_index):
+	"""Placement ids of another archive's area mapped to the default archive's ids of the same tile, model and flags; placements only the other archive has follow the default ones."""
+	def keys(source): return {placement: (source.placements[placement][4:6], source.placements[placement][1], source.placements[placement][2] & 3) for placement in source.area(area_index)[1]}
+	known = {key: placement for placement, key in keys(base).items()}; return {placement: known.get(key, len(base.placements) + placement) for placement, key in keys(stage).items()}
 def export_geometry(input_dir, output_dir, stages):
 	output_dir.mkdir(parents=True, exist_ok=True); catalog = []
 	for stage_name in stages:
 		root_path = input_dir / f"{stage_name}.BIN"; texture_path = input_dir / f"{stage_name}T.BIN"; root_bytes = root_path.read_bytes(); texture_bytes = texture_path.read_bytes(); stage = Stage(root_bytes); vram, texture_count = textures(texture_path); stage_dir = output_dir / stage_name; stage_dir.mkdir(parents=True, exist_ok=True); areas = []
-		texture_cache = {}
-		for area_index in range(len(stage.grids)):
+		texture_cache = {}; default_pair = (stage, root_path, texture_path, texture_bytes, vram, texture_count)
+		for area_index, archive in [*((index, None) for index in range(len(stage.grids))), *((index, rule) for rule in STAGE_ARCHIVES.get(stage_name, []) for index in rule[2])]:
+			stage, root_path, texture_path, texture_bytes, vram, texture_count = default_pair; base_ids = {}
+			if archive:
+				root_path = input_dir / f"{archive[0]}.BIN"; texture_path = input_dir / f"{archive[1]}.BIN"; stage = Stage(root_path.read_bytes()); texture_bytes = texture_path.read_bytes(); vram, texture_count = textures(texture_path); base_ids = base_placement_ids(default_pair[0], stage, area_index)
 			display_name = next((item[2] for item in LOCATIONS if item[0] == stage_name and item[1] == area_index), None) or location_name(stage_name, area_index); family = STAGE_BINDINGS.get(stage_name, {}).get("name")
 			if area_index >= len(stage.grids): raise ValueError(f"{stage_name} has no native area {area_index:02d}")
 			area = stage.area(area_index)
@@ -776,19 +794,27 @@ def export_geometry(input_dir, output_dir, stages):
 			for placement_id in placement_ids:
 				_, model_id, flags, height, x, z = stage.placements[placement_id]; _, header, directory = stage.directories[model_id]; variant = flags & 3; variant_count = ((header >> 24) & 1) + 1
 				if variant >= variant_count: raise ValueError(f"{stage_name} area {area_index:02d} placement {placement_id} selects invalid variant {variant}")
-				pointer = read_u16(stage.data, stage.base + (directory & 0xffff) * 4 + variant * 12); groups = stage.model(pointer); tile = tiles[(x, z)]; oy = 0x400 - tile[6] * 16 - ((height & 0x7f00) >> 4); translation = [-((x << 9) - (0x7e00 if header & 0x10000000 else 0x7f00)) * UNIT, -oy * UNIT, ((z << 9) - (0x7e00 if header & 0x20000000 else 0x7f00)) * UNIT]; node_name = f"placement_{placement_id:03d}_model_{model_id:03d}"; glb.instance(node_name, pointer, groups, translation, stage.face_metadata[pointer]); quads += sum(len(faces) for faces in groups.values())
+				pointer = read_u16(stage.data, stage.base + (directory & 0xffff) * 4 + variant * 12); groups = stage.model(pointer); tile = tiles[(x, z)]; oy = 0x400 - tile[6] * 16 - ((height & 0x7f00) >> 4); translation = [-((x << 9) - (0x7e00 if header & 0x10000000 else 0x7f00)) * UNIT, -oy * UNIT, ((z << 9) - (0x7e00 if header & 0x20000000 else 0x7f00)) * UNIT]; node_name = f"placement_{base_ids.get(placement_id, placement_id):03d}_model_{model_id:03d}"; glb.instance(node_name, pointer, groups, translation, stage.face_metadata[pointer]); quads += sum(len(faces) for faces in groups.values())
 				streams = placement_stream_visibility(stage, placement_id)
-				if streams: placement_streams.append(streams)
+				if streams: placement_streams.append({**streams, "placement": base_ids.get(placement_id, placement_id)} if archive else streams)
 				variant_rule = next((rule for rule in variant_rules if rule["placement"] == placement_id), None)
 				if variant_rule is not None:
 					states = variant_rule.get("states", 2)
 					if (((header >> 24) & 3) + 1 if states > 2 else variant_count) != states or variant != 0: raise ValueError(f"{stage_name} area {area_index:02d} placement {placement_id} is not a {states}-variant placement")
 					for state in range(1, states): variant_pointer = read_u16(stage.data, stage.base + (directory & 0xffff) * 4 + state * 12); variant_groups = stage.model(variant_pointer); glb.instance(f"{node_name}_variant_{state}", variant_pointer, variant_groups, translation, stage.face_metadata[variant_pointer])
-					variant_manifest.append({"placement": placement_id, "model": model_id, "item": variant_rule["item"], "base_node": node_name, "base_variant": 0, "variant_node": node_name + "_variant_1", "variant": 1, **({"event_flag": variant_rule["event_flag"], "variant_when_set": variant_rule.get("variant_when_set", 0), "variant_when_clear": variant_rule.get("variant_when_clear", 1)} if "event_flag" in variant_rule else {"predicate": variant_rule["predicate"]} if "predicate" in variant_rule else {"runtime": variant_rule["runtime"]}), "tile": variant_rule["tile"], "source": variant_rule["source"], **({"states": states, "state_nodes": [f"{node_name}_variant_{state}" for state in range(1, states)], "state_key": variant_rule["state_key"]} if "state_key" in variant_rule else {})})
-			file_name = f"area_{area_index:02d}.glb"; bounds = glb.save(stage_dir / file_name); area_manifest = {"index": area_index, "name": display_name.removeprefix(family + " ").removeprefix("- ") if display_name and family else display_name or "Area %02d" % area_index, "file": file_name, "placements": len(placement_ids), "models": len(glb.meshes), "quads": quads, "bounds": bounds, "native_map_code": {"stage": int(stage_name[2:], 16), "area": area_index}, "terrain_source": ground_binding, "native_map_face_flags_in_alpha": True, "placement_streams": placement_streams}
+					variant_manifest.append({"placement": base_ids.get(placement_id, placement_id), "model": model_id, "item": variant_rule["item"], "base_node": node_name, "base_variant": 0, "variant_node": node_name + "_variant_1", "variant": 1, **({"event_flag": variant_rule["event_flag"], "variant_when_set": variant_rule.get("variant_when_set", 0), "variant_when_clear": variant_rule.get("variant_when_clear", 1)} if "event_flag" in variant_rule else {"predicate": variant_rule["predicate"]} if "predicate" in variant_rule else {"runtime": variant_rule["runtime"]}), "tile": variant_rule["tile"], "source": variant_rule["source"], **({"states": states, "state_nodes": [f"{node_name}_variant_{state}" for state in range(1, states)], "state_key": variant_rule["state_key"]} if "state_key" in variant_rule else {})})
+			file_name = f"area_{area_index:02d}_{archive[0] if archive[0] != stage_name else archive[1]}.glb" if archive else f"area_{area_index:02d}.glb"; bounds = glb.save(stage_dir / file_name); area_manifest = {"index": area_index, "name": display_name.removeprefix(family + " ").removeprefix("- ") if display_name and family else display_name or "Area %02d" % area_index, "file": file_name, "placements": len(placement_ids), "models": len(glb.meshes), "quads": quads, "bounds": bounds, "native_map_code": {"stage": int(stage_name[2:], 16), "area": area_index}, "terrain_source": ground_binding, "native_map_face_flags_in_alpha": True, "placement_streams": placement_streams}
 			if variant_manifest: area_manifest["placement_variants"] = variant_manifest
 			if area_banks: area_manifest["texture_state"] = {"source_order": [{"file": f"DAT/{texture_path.name}", "file_id": 254, "sha256": digest(texture_bytes), "source": f"GAME0x800BA600 default {stage_name} root/T loader"}, *[{"file": f"DAT/{bank['file']}", "file_id": bank["file_id"], "sha256": item["sha256"], "source": bank["source"]} for bank, item in zip(area_banks, loaded_banks[1:])]], "applied_in_vram_order": True}
-			areas.append(area_manifest); print(f"{stage_name}_{area_index:02d}: {len(placement_ids)} placements, {quads} quads")
+			if archive:
+				floors = floor_collision_manifest(root_path, stage_name, texture_path)[str(area_index)]
+				for record in [*floors["boxes"], *floors["walls"], *floors.get("placement_variants", []), *(box for variant in floors.get("placement_variants", []) for box in variant["boxes"])]:
+					if "placement" in record: record["placement"] = base_ids.get(record["placement"], record["placement"])
+				conditions = [{"kind": "stage_state_byte_range", "minimum": archive[3], "maximum": archive[4]}, *([{"kind": "native_event_flag", "id": archive[5], "set": True}] if archive[5] else [])]
+				next(entry for entry in areas if entry["index"] == area_index).setdefault("archives", []).append({"predicate": {"all": conditions}, "source": f"DAT/{archive[0]}.BIN with DAT/{archive[1]}.BIN, chosen by GAME 0x800BA7B0", "area": area_manifest, "native_floor_collision": floors})
+			else: areas.append(area_manifest)
+			print(f"{stage_name}_{area_index:02d}{' ' + archive[1] if archive else ''}: {len(placement_ids)} placements, {quads} quads")
+		stage, root_path, texture_path, texture_bytes, vram, texture_count = default_pair
 		stage_manifest = {"stage": stage_name, "name": STAGE_NAMES.get(stage_name, stage_name), "source_reference": {"description": "native stage/substage values XX/YY and room labels"} if stage_name in STAGE_BINDINGS else None, "coordinate_unit": "1/256 map unit", "coordinate_basis": COORDINATE_BASIS, "source": {"root_file": f"DAT/{stage_name}.BIN", "textures_file": f"DAT/{stage_name}T.BIN", "root_sha256": digest(root_bytes), "textures_sha256": digest(texture_bytes), "texture_sections": texture_count}, "areas": areas, "native_floor_collision": floor_collision_manifest(root_path), "native_combat_policy": native_combat_policy(texture_bytes)}
 		for rule in STAGE_FLAG_RULES.get(stage_name, []): check_overlay_words(texture_bytes, rule["overlay_words"], f"{stage_name} stage flag rule")
 		if stage_name in STAGE_FLAG_RULES: stage_manifest["stage_flag_rules"] = [{key: value for key, value in rule.items() if key != "overlay_words"} for rule in STAGE_FLAG_RULES[stage_name]]

@@ -59,7 +59,8 @@ static func _stream_defaults(root: Node3D) -> void:
 		if mesh.mesh == null or mesh.has_meta("native_stream_visibility") or str(mesh.name).ends_with("_variant_1"): continue
 		var path := mesh.mesh.resource_path.get_slice("::", 0); var manifest := path.get_base_dir().path_join("manifest.json")
 		if not stream_cache.has(manifest):
-			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest)) if FileAccess.file_exists(manifest) else null; stream_cache[manifest] = parsed.get("areas", []) if parsed is Dictionary else []
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest)) if FileAccess.file_exists(manifest) else null; stream_cache[manifest] = parsed.get("areas", []).duplicate() if parsed is Dictionary else []
+			for area: Dictionary in stream_cache[manifest].duplicate(): stream_cache[manifest].append_array(area.get("archives", []).map(func(archive: Dictionary) -> Dictionary: return archive["area"]))
 		for area: Dictionary in stream_cache[manifest]:
 			if str(area["file"]) != path.get_file(): continue
 			for rule: Dictionary in area.get("placement_streams", []):

@@ -154,7 +154,7 @@ func set_parked_exterior(stage: String, area: int) -> bool:
 	if hull.is_empty(): return false
 	var hull_point: Array = hull["position_raw"]; exterior_anchor = Vector3(-float(hull_point[0]), -float(hull_point[1]), float(hull_point[2])) / 256.0
 	var manifest_path := "res://assets/levels/%s/manifest.json" % stage
-	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path)) if FileAccess.file_exists(manifest_path) else null
+	var manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(JSON.parse_string(FileAccess.get_file_as_string(manifest_path)) if FileAccess.file_exists(manifest_path) else null, native_context)
 	if not manifest is Dictionary: return false
 	var entry: Dictionary = {}
 	for candidate: Dictionary in manifest.get("areas", []):
@@ -307,15 +307,15 @@ func _ensure_room_loaded(stage: String, area: int) -> bool:
 	if not props_loaded:
 		props = preload("res://scripts/world/actors/native_props.gd")._read_manifest("res://assets/stage_props/manifest.json").get("stages", {})
 		props_loaded = true
-	var entry: Dictionary = room_info[key]; var scene_path := "res://assets/levels/%s/%s" % [stage, str(entry["file"])]; var scene: PackedScene = await _threaded_scene(scene_path)
+	var stage_manifest_path := "res://assets/levels/%s/manifest.json" % stage; var stage_manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(await read_json_threaded(stage_manifest_path), native_context); var map_face_flags := false; var area_variants: Array = []; var scene_file := str(room_info[key]["file"])
+	if stage_manifest is Dictionary:
+		for area_entry: Dictionary in stage_manifest.get("areas", []):
+			if int(area_entry["index"]) == area: map_face_flags = bool(area_entry.get("native_map_face_flags_in_alpha", false)); area_variants = area_entry.get("placement_variants", []); scene_file = str(area_entry["file"]); break
+	var scene_path := "res://assets/levels/%s/%s" % [stage, scene_file]; var scene: PackedScene = await _threaded_scene(scene_path)
 	if scene == null:
 		loading_rooms.erase(key)
 		push_error("Cannot preload room " + scene_path)
 		return false
-	var stage_manifest_path := "res://assets/levels/%s/manifest.json" % stage; var stage_manifest: Variant = await read_json_threaded(stage_manifest_path); var map_face_flags := false; var area_variants: Array = []
-	if stage_manifest is Dictionary:
-		for area_entry: Dictionary in stage_manifest.get("areas", []):
-			if int(area_entry["index"]) == area: map_face_flags = bool(area_entry.get("native_map_face_flags_in_alpha", false)); area_variants = area_entry.get("placement_variants", []); break
 	var room := scene.instantiate() as Node3D; preload("res://scripts/world/flutter/room_variants.gd").apply_placements(room, area_variants, native_context); room.name = key.replace(":", "_"); room.position = room_offsets[key]; room.visible = key == active_room_key; room.set_meta("native_map_face_flags", map_face_flags); room.set_meta("native_stream_room_active", key == active_room_key)
 	await get_tree().process_frame
 	add_child(room); rooms[key] = room; var nodes: Dictionary = {}; mesh_nodes[key] = nodes
