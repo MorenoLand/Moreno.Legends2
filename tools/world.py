@@ -203,6 +203,7 @@ class Glb:
 	def save(self, path):
 		self.binary.extend(b"\0" * (-len(self.binary) % 4)); self.document["buffers"][0]["byteLength"] = len(self.binary); text = json.dumps(self.document, separators=(",", ":")).encode(); text += b" " * (-len(text) % 4); size = 12 + 8 + len(text) + 8 + len(self.binary); write_output(path, struct.pack("<3I", 0x46546c67, 2, size) + struct.pack("<2I", len(text), 0x4e4f534a) + text + struct.pack("<2I", len(self.binary), 0x004e4942) + self.binary)
 		return {"min": [min(p[k] for p in self.bounds) for k in range(3)], "max": [max(p[k] for p in self.bounds) for k in range(3)]}
+OPENING_SHUTTERS = {("ST02", 2): [(0x36 + 2 * column, 0x42) for column in range(10)]}  # ST02T 0x800EFEA8 gives these tiles their second variant (GAME 0x800C010C(tile, 1) at 0x800EFFB4)
 def export_maps(stage_name, input_dir, output_dir):
 	source = (input_dir / f"{stage_name}.BIN").read_bytes(); stage = Stage(source); texture_path = input_dir / f"{stage_name}T.BIN"; vram, texture_count = textures(texture_path); destination = output_dir / stage_name; destination.mkdir(parents=True, exist_ok=True); areas = []
 	texture_cache = {}
@@ -217,6 +218,7 @@ def export_maps(stage_name, input_dir, output_dir):
 			state, model_id, flags, height, x, z = stage.placements[placement_id]; a, h, directory = stage.directories[model_id]; variant = flags & 3; variants = ((h >> 24) & 1) + 1
 			if variant >= variants: raise ValueError(f"placement {placement_id} selects invalid variant {variant}")
 			pointer = read_u16(stage.data, stage.base + (directory & 65535) * 4 + variant * 12); groups = stage.model(pointer); tile = tiles[(x, z)]; oy = 0x400 - tile[6] * 16 - ((height & 0x7f00) >> 4); translation = [-((x << 9) - (0x7e00 if h & 0x10000000 else 0x7f00)) * UNIT, -oy * UNIT, ((z << 9) - (0x7e00 if h & 0x20000000 else 0x7f00)) * UNIT]; glb.instance(f"placement_{placement_id:03d}_model_{model_id:03d}", pointer, groups, translation, stage.face_metadata[pointer]); quads += sum(len(f) for f in groups.values())
+			if (x, z) in OPENING_SHUTTERS.get((stage_name, index), []): opened = read_u16(stage.data, stage.base + (directory & 65535) * 4 + 12); glb.instance(f"placement_{placement_id:03d}_model_{model_id:03d}_variant_1", opened, stage.model(opened), translation, stage.face_metadata[opened])
 			streams = placement_stream_visibility(stage, placement_id)
 			if streams: placement_streams.append(streams)
 		name = f"area_{index:02d}.glb"; bounds = glb.save(destination / name); areas.append({"index": index, "file": name, "placements": len(ids), "models": len(glb.meshes), "quads": quads, "bounds": bounds, "native_map_face_flags_in_alpha": True, "placement_streams": placement_streams}); print(f"{stage_name}/{name}: {len(ids)} placements, {quads} quads, {len(glb.pages)} texture pages")

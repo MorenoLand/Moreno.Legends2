@@ -47,6 +47,9 @@ var transition := 0
 var trig: Array = []
 const Playback := preload("res://scripts/cinematics/scene_playback.gd")
 const KEYFRAMES := 750
+const SHUTTER_MATERIAL := "clut_7c8a_page_001e"
+const SHUTTER_ROWS := 128
+const SHUTTER_OPEN := 129
 const META := ["native_depth_cue_mode", "native_yaw_previous", "native_yaw_current"]
 const STATE := ["phase", "step", "segment", "segment_tick", "phase_tick", "total_tick", "command_index", "area", "bank", "target_mode", "target_slot", "eye_mode", "focus", "relative_focus", "orbit", "eye", "focus_velocity", "orbit_velocity", "eye_velocity", "transition", "xa_volume", "xa_fade", "xa_pending", "xa_key", "xa_start"]
 var keyframes: Array = []
@@ -159,7 +162,8 @@ func _callback() -> void:
 		if transition == 0: xa_fade = -8; transition = 1
 		elif transition == 1 and xa_volume == 0: _set_bank("ST0203"); _play_xa(key); transition = 2
 		elif transition == 2 and _xa_ready(): _advance()
-	elif key == "2:14" and segment_tick == 129:
+	if key == "2:14": _shutters()
+	if key == "2:14" and segment_tick == SHUTTER_OPEN:
 		for record: Dictionary in manifest.get("callbacks", {}).get(key, {}).get("ready_gate", {}).get("props_after_wipe", []): _spawn(record)
 	elif key == "2:14" and segment_tick == 300: _request_fade(18)
 	elif key == "2:14" and segment_tick > 300 and veil.is_idle() and veil.is_covered(): _advance()
@@ -291,7 +295,31 @@ func _set_area(index: int) -> void:
 	if not scenes.has("area%d" % index): return
 	var node: Node3D = (scenes["area%d" % index] as PackedScene).instantiate(); node.name = "StageMap"
 	node.set_meta("native_map_face_flags", bool(map_face_flags.get(index, false)))
-	world.add_child(node); preload("res://scripts/world/rendering/native_material.gd").apply(node)
+	world.add_child(node); preload("res://scripts/world/rendering/native_material.gd").apply(node); _shutters()
+## ST02T 0x800F0474 (step 2:14): each tick redraws the shutter picture one row lower, the rows above keep its first row; 0x800EFEA8 then opens the ten shutters.
+func _shutters() -> void:
+	var map: Node = world.get_node_or_null("StageMap")
+	if map == null or area != 2: return
+	var tick := segment_tick if phase == 2 and step == 14 else 0; var row := clampi(tick, 0, SHUTTER_ROWS - 1)
+	for shutter: MeshInstance3D in map.find_children("*_variant_1", "MeshInstance3D", true, false):
+		shutter.visible = tick >= SHUTTER_OPEN; (map.find_child(str(shutter.name).trim_suffix("_variant_1"), true, false) as MeshInstance3D).visible = tick < SHUTTER_OPEN
+	if int(map.get_meta("shutter_row", 0)) == row: return
+	if not map.has_meta("shutter_image"):
+		var texture: ImageTexture
+		for mesh: MeshInstance3D in map.find_children("placement_*", "MeshInstance3D", true, false):
+			for surface in mesh.mesh.get_surface_count():
+				var material := mesh.get_active_material(surface) as ShaderMaterial
+				if material == null or material.resource_name != SHUTTER_MATERIAL: continue
+				if texture == null:
+					var source: Image = (material.get_shader_parameter("albedo_texture") as Texture2D).get_image().duplicate()
+					if source.is_compressed(): source.decompress()
+					texture = ImageTexture.create_from_image(source); map.set_meta("shutter_image", source); map.set_meta("shutter_texture", texture)
+				material.set_shader_parameter("albedo_texture", texture)
+	if not map.has_meta("shutter_image"): return
+	map.set_meta("shutter_row", row)
+	var picture: Image = map.get_meta("shutter_image"); var shifted: Image = picture.duplicate()
+	for above in row: shifted.blit_rect(picture, Rect2i(0, 0, SHUTTER_ROWS, 1), Vector2i(0, above))
+	shifted.blit_rect(picture, Rect2i(0, 0, SHUTTER_ROWS, SHUTTER_ROWS - row), Vector2i(0, row)); (map.get_meta("shutter_texture") as ImageTexture).update(shifted)
 func _actors_tick() -> void:
 	for slot: int in actors:
 		var actor: Dictionary = actors[slot]; var animation: AnimationPlayer = actor["node"].find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -449,6 +477,7 @@ func _restore_keyframe(frame: Dictionary) -> void:
 	if current != map:
 		if current != null: world.remove_child(current); maps.append(current)
 		if map != null: maps.erase(map); world.add_child(map)
+	_shutters()
 	effects.set_area(area)
 	Playback.apply(camera, frame["camera"][0])
 	for index in 3:
