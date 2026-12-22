@@ -738,6 +738,13 @@ func _update_nearest_map_interaction() -> void:
 				nearest_map_interaction = interaction.duplicate(); nearest_map_interaction["target_point"] = wheel.global_position; return
 		if preload("res://scripts/world/core/native_transition.gd").manual_contact(interaction, _room_local_position(), player.player_model.rotation.y):
 			nearest_map_interaction = interaction.duplicate(); var contact: Dictionary = interaction["native_contacts"][0]; var raw: Array = contact["contact_raw"]; nearest_map_interaction["target_point"] = player.global_position - _room_local_position() + Vector3(-float(raw[0]), -float(raw[1]), float(raw[2])) / 256.0 + Vector3.UP * player.body_height; return
+## The point an examine box gives its conversation's camera (GAME 0x800B81F0 passes the box's own position to 0x800BE330).
+func _examine_focus(interaction: Dictionary) -> Node3D:
+	var contacts: Array = interaction.get("native_contacts", [])
+	if contacts.is_empty() or is_instance_valid(data_talk_camera): return null
+	var raw: Array = contacts[0]["contact_raw"]; var point := Node3D.new(); add_child(point)
+	point.global_position = player.global_position - _room_local_position() + Vector3(-float(raw[0]), -float(raw[1]), float(raw[2])) / 256.0
+	return point
 func _use_map_interaction(interaction: Dictionary) -> void:
 	if loading: return
 	if not preload("res://scripts/world/actors/native_props.gd")._conditions_met(interaction.get("availability", {}).get("all", []), native_context, int(areas[area_picker.selected]["index"])): return
@@ -747,10 +754,21 @@ func _use_map_interaction(interaction: Dictionary) -> void:
 		if await preload("res://scripts/world/flutter/flutter_travel.gd").run(self, bool(get_parent().get("flutter_fly_anytime"))): return
 		loading = false; area_picker.disabled = false; player.set_physics_process(true); return
 	var slots: bool = preload("res://scripts/ui/menus/slot_machine.gd").applies(stage, int(interaction["runtime_index"]))
+	var focus := _examine_focus(interaction)
+	if is_instance_valid(focus): data_talk_camera = preload("res://scripts/world/actors/native_talk_camera.gd").new(); add_child(data_talk_camera); data_talk_camera.configure(player, focus)
 	var success: bool = slots or await event_script.play_bound_message(stage, str(interaction["source_bank_pointer"]), int(interaction["runtime_index"]), str(interaction["source_function"]), null, int(interaction.get("window", 0)))
 	if not is_inside_tree(): return
 	if not success: push_error("Native map interaction did not execute in %s:%d" % [stage, int(interaction["runtime_index"])])
 	if slots: await preload("res://scripts/ui/menus/slot_machine.gd").play(self, $HUD)
+	if is_instance_valid(focus):
+		if diary_pending and is_instance_valid(data_talk_camera):
+			# The diary scene opens on the finished close-up and hands the camera back to the conversation when it closes (ST05 0x800E7850), so only then does it return.
+			diary_pending = false; player.player_model.visible = false; await data_talk_camera.wait_until_ready(); await DIARY.open(self)
+			if not is_inside_tree(): return
+		if is_instance_valid(data_talk_camera): data_talk_camera.begin_return(not success); await data_talk_camera.wait_until_ready()
+		if not is_inside_tree(): return
+		if is_instance_valid(data_talk_camera): data_talk_camera.finish(); data_talk_camera = null
+		focus.queue_free()
 	if diary_pending: diary_pending = false; await DIARY.open(self)
 	loading = false; area_picker.disabled = false; player.set_physics_process(true)
 func native_scene_area(area: int, position_raw: Array, facing_raw: int) -> bool:
