@@ -58,7 +58,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Rocket launch ending | ST54 | 3 | All stages | Yes | Ending music (XA) not verified in a full run |
 | License Test Ruins | ST55 | 7 | All stages | Yes | - |
 | Master's Room | ST56 | 1 | All stages | Yes | - |
-| Game credits | ST57 | 1 | All stages | Yes | Credits music is not played; the page clock is inferred (see docs/progression.md) |
+| Game credits | ST57 | 1 | All stages | Yes | Pages not compared on screen |
 | Manda Circuit | ST59 | 1 | All stages | Yes | - |
 | Calinca Circuit | ST5A | 1 | All stages | Yes | - |
 | Saul Kada Circuit | ST5B | 1 | All stages | Yes | - |

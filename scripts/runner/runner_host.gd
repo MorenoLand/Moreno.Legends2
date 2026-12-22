@@ -68,9 +68,8 @@ const RADIO_WINDOW := 4
 const SELF_RELOAD := ["ST54"]
 ## The area a self-reloading stage has entered: its request states 2 and 3 never write the game block's area byte (it stays 0 in ST54), the destination area stays in the request block (+5) and the scene reads it.
 var reload_area := -1
-## The credits (ST57 scene 0x6E, handler 0x800E7298): state 1 (0x800E769C) waits until the word at 0x8019E20C, a field of the sound/stream driver block at 0x8019E200 that SLES 0x8001C128 ticks and that the runner does not run, reads 10, and the page timer (state 2, 0x800E784C) compares it against page times spaced 12 to 13 apart (whose fades last 30 ticks). The host counts whole seconds of the scene clock into it from the start; that the word is elapsed seconds of the credits stream is inferred from the page spacing, not traced to the driver.
-const CREDITS_STAGE := "ST57"
-const STREAM_CLOCK := 0x8019E20C
+## Pages of the credits stream already in video memory (ST57: the stream carries the page pictures between its sound chunks).
+var pages_shown := 0
 const STORY_BYTE := 0x8009C7FD
 const MENU_SCENES := [0x08, 0x30, 0x74]  # shop (flag 0x6FF), item development (flag 0x6FD) and Roll's diary (flag 0x690): the port's own menus play them in every stage
 const BANK_POINTER := 0x1F800074
@@ -335,8 +334,10 @@ func _read_animations(directory: String, into: Dictionary, key_base := 0) -> voi
 func _bank_loaded(entry: Dictionary) -> void:
 	keyframes.clear()
 	if entry.has("vram"):
-		effects.vram = FileAccess.get_file_as_bytes(DIRECTORY + str(entry["vram"]))
+		effects.vram = _patched(effects.vram, FileAccess.get_file_as_bytes(DIRECTORY + str(entry["vram"])))
 		effects.textures.clear()
+	if not entry.has("models_directory"):
+		return
 	var sub := int(entry["bank"]) == 1
 	if sub:
 		manifest["bank1"] = entry
@@ -351,6 +352,39 @@ func _bank_loaded(entry: Dictionary) -> void:
 		if is_instance_valid(views[actor]) and (views[actor].model_index >= SUB_KEY) == sub:
 			views[actor].queue_free()
 			views.erase(actor)
+
+## Uploads the page pictures the stream clock has passed; after a rewind they are applied again from the stage's own video memory.
+func _sync_pages() -> void:
+	if not manifest.has("stream"):
+		return
+	var pages: Array = manifest["stream"]["pages"]
+	var clock: int = session.machine.u32(Session.STREAM_CLOCK) if session.stream_start >= 0 else -1
+	var count := pages.filter(func(page: Dictionary) -> bool: return int(page["clock"]) <= clock).size()
+	if count == pages_shown:
+		return
+	if count < pages_shown:
+		effects.vram = FileAccess.get_file_as_bytes(DIRECTORY + str(manifest["vram"]))
+		pages_shown = 0
+	for page: Dictionary in pages.slice(pages_shown, count):
+		effects.vram = _patched(effects.vram, FileAccess.get_file_as_bytes(DIRECTORY + str(page["vram"])))
+	effects.textures.clear()
+	pages_shown = count
+
+## Video memory after a pack's texture uploads: the patch holds a span count, (start, length) pairs in ascending order and the bytes of the spans.
+static func _patched(vram: PackedByteArray, patch: PackedByteArray) -> PackedByteArray:
+	var count := patch.decode_u32(0)
+	var source := 4 + count * 8
+	var cursor := 0
+	var result := PackedByteArray()
+	for index in count:
+		var start := patch.decode_u32(4 + index * 8)
+		var length := patch.decode_u32(8 + index * 8)
+		result.append_array(vram.slice(cursor, start))
+		result.append_array(patch.slice(source, source + length))
+		source += length
+		cursor = start + length
+	result.append_array(vram.slice(cursor))
+	return result
 
 func level_loaded(parent: Node3D, area_index: int) -> void:
 	level = parent
@@ -552,8 +586,7 @@ func _tick(batch := 1) -> void:
 	_fire_pending()
 	_examine()
 	var mode := machine.u16(Session.GAME_BLOCK)
-	if stage == CREDITS_STAGE:
-		machine.put32(STREAM_CLOCK, session.frame_count / int(NATIVE_HZ))
+	_sync_pages()
 	if start_ticks > 0:
 		start_ticks -= 1
 		machine.put16(PAD_PRESSED, start_mask)
@@ -1215,7 +1248,10 @@ func bank_address(sub := false) -> int:
 		return int(manifest["bank1"]["address"])
 	var address := int(session.manifest["stages"][stage]["models"]["address"])
 	var head: int = session.machine.u32(address)
-	return address + (head & 0x3FFFFFFF if head & 0x80000000 != 0 else 0)
+	while head & 0xC0000000 != 0:
+		address += head & 0x3FFFFFFF
+		head = session.machine.u32(address)
+	return address
 
 ## The model an object's mesh pointer belongs to: its index in the stage's table, plus SUB_KEY when the pointer lies in the sub-stage bank (original code addresses that bank directly, whichever bank the model pointer scratch word names), -1 when it is no model.
 func _model_index(actor: int) -> int:
@@ -1302,6 +1338,7 @@ func _drain_bridge() -> void:
 			"xa_fade": _fade_xa(int(event[1]))
 			"boss": _bind_boss(int(event[1]) & 0xFFFFFFFF, int(event[3]), int(event[4]) & 0xFFFFFF)
 			"bank": _bank_loaded(event[1])
+			"stream": _play_xa(int(event[1]))
 
 func _sound(event: Array) -> void:
 	if event[5]:

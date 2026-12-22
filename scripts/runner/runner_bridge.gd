@@ -10,6 +10,8 @@ var windows := {}
 var transition_until := -1
 var log: Array = []
 var xa_active := false
+## True while the credits stream plays (bit 0 of the sound state word 0x80078DBA).
+var stream_active := false
 var grab_handler := Callable()
 var blocked_scenes := {}
 var segments: Array = []

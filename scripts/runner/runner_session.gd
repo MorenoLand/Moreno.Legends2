@@ -44,6 +44,10 @@ const BODY_BYTES := 12
 ## The disc command queue of the original: sixteen 16 byte commands (type 1 reads the file id at +2, type 3 seeks a stream) at the address SLES 0x8001790C stores in the write pointer. The runner has no drive, so each frame ends by serving the reads of the stage's sub-stage packs ("bank_loads" of the manifest) and emptying the queue as 0x8001B0A4 does; a looping stream (0x8001BF64) files a seek every frame.
 const READ_QUEUE := 0x80078D64
 const READ_COMMANDS := 0x8009EA48
+const STREAM_CLOCK := 0x8019E20C
+const STREAM_LEAD := 3
+const MODEL_BANK_USED := 0x1F80000C
+const MODEL_BANKS := [0x80124800, 0x8013C800]
 const NEW_GAME := [[0x8003D1EC, 1], [0x800B8A7C], [0x800390C4], [0x800160EC], [0x800AE328, 0], [0x800C0284, 0], [0x800C256C, 0], [0x800BB0F0, 0], [0x800C35B0, 0]]
 const DIFFICULTY_BYTE := 0x8009C7FE
 
@@ -56,6 +60,7 @@ var entry_flags := PackedByteArray()
 var frame_count := 0
 var directory := DIRECTORY
 var loaded_module := ""
+var stream_start := -1
 var archive: Dictionary = {}
 
 
@@ -170,6 +175,7 @@ func begin_frame() -> void:
 ## One original gameplay frame: the game state function (stage hook, update pass, area and stage requests), then the main loop's pool sweep (SLES 0x8003EC04 clears the pool bits that actor and object frees only queue; without it every spawn keeps its slot and the 24 actor slots run out).
 func frame() -> void:
 	begin_frame()
+	_tick_stream()
 	hle.tick()
 	machine.call_function(0x8001D858)
 	machine.call_function(0x800AEB30, GAME_BLOCK)
@@ -178,12 +184,30 @@ func frame() -> void:
 	frame_count += 1
 
 
+## The clock of the credits stream is the number of the last chunk read (SLES 0x800191E8 stores the number in the chunk's header at 0x8019E20C). Two chunks fit into sound memory and two into RAM, so with full buffers it is three ahead of the chunk that plays; the time of the disc reads themselves is not modelled.
+func _tick_stream() -> void:
+	if not hle.bridge.stream_active:
+		return
+	var stream: Dictionary = manifest["stages"][stage]["stream"]
+	var playing := int(float(frame_count - stream_start) / 25.0 / float(stream["chunk_seconds"]))
+	machine.put32(STREAM_CLOCK, mini(playing + STREAM_LEAD, int(stream["chunks"]) - 1))
+	hle.bridge.stream_active = playing < int(stream["chunks"])
+
+
+## The loader (SLES 0x80018B04) puts a pack's model archive in the bank the scratch byte does not name; the stage code flips the byte and points the model pointer at the archive's table (0x80023040).
 func _serve_reads() -> void:
 	var loads: Dictionary = manifest["stages"][stage].get("bank_loads", {})
 	for command in range(READ_COMMANDS, machine.u32(READ_QUEUE), 0x10):
 		var entry: Dictionary = loads.get(str(machine.u16(command + 2)), {})
-		if machine.u8(command) == 1 and not entry.is_empty() and machine.load_image(directory + str(entry["file"]), int(entry["address"])):
-			hle.bridge.log.append(["bank", entry])
+		if machine.u8(command) == 1 and not entry.is_empty():
+			var bank := 1 if machine.u8(MODEL_BANK_USED) == 0 else 0
+			var base: int = MODEL_BANKS[bank]
+			if not entry.has("file") or machine.load_image(directory + str(entry["file"]), base):
+				hle.bridge.log.append(["bank", entry.merged({"bank": bank, "address": base + int(entry.get("table", 0))})])
+		elif machine.u8(command) == 9 and machine.u16(command + 2) == int(manifest["stages"][stage].get("stream", {}).get("file", -1)):
+			stream_start = frame_count + 1
+			hle.bridge.stream_active = true
+			hle.bridge.log.append(["stream", machine.u16(command + 2)])
 		machine.put8(command, 0)
 	machine.put32(READ_QUEUE, READ_COMMANDS)
 
@@ -419,7 +443,7 @@ func keyframe() -> Dictionary:
 	var bridge = hle.bridge
 	return {"pages": pages, "R": machine.R.duplicate(), "d": machine.gte.d.duplicate(), "c": machine.gte.c.duplicate(), "frame": hle.frame, "fades": hle.fades.duplicate(true), "rand": hle.rand_seed,
 		"bridge": [bridge.frame, bridge.windows.duplicate(true), bridge.transition_until, bridge.xa_active, bridge.camera_override.duplicate(), bridge.camera_last.duplicate()],
-		"frame_count": frame_count, "archive": archive, "loaded_module": loaded_module}
+		"frame_count": frame_count, "archive": archive, "loaded_module": loaded_module, "stream_start": stream_start, "stream_active": bridge.stream_active}
 
 
 func restore(state: Dictionary) -> void:
@@ -460,6 +484,8 @@ func restore(state: Dictionary) -> void:
 	bridge.xa_active = saved[3]
 	bridge.camera_override = saved[4].duplicate()
 	bridge.camera_last = saved[5].duplicate()
+	bridge.stream_active = state["stream_active"]
+	stream_start = state["stream_start"]
 	bridge.log.clear()
 	bridge.segments.clear()
 	frame_count = state["frame_count"]

@@ -841,6 +841,28 @@ def rewrite_audio_manifest(path, converted):
 				if "file_sha256" in node: node.setdefault("pcm_sha256", info["pcm_sha256"])
 				if node.get("looped") is True and "note_on_events" in node and "frames" in node: node.setdefault("loop_begin_frame", 0); node.setdefault("loop_end_frame", node["frames"])
 	visit(data); text = json.dumps(data, **layout[0]) + layout[1]; relative = path.relative_to(ROOT).as_posix(); disc.OVERWRITE["patterns"].append(disc.glob_regex(relative)); return write_output(path, (text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
+CREDITS_STREAM, CREDITS_RATE = 0x36, 44100  # SLES 0x8006964C entry 0: file 0x36 (COMMON/STAFF.BIN), voice pitch 0x1000
+def credits_records():
+	"""The records of the credits stream, a chain of blocks that each end in a type 0 record naming the next block: ("audio", channel, clock, ADPCM bytes) for type 0x15 (SLES 0x800191E8; the clock is stored at 0x8019E20C) and ("page", record bytes) for the texture records between them."""
+	data = (ROOT / "build/disc-assets/COMMON/STAFF.BIN").read_bytes(); position, result = 0, []
+	while True:
+		kind, size, sectors = struct.unpack_from("<3I", data, position)
+		if kind == 0:
+			start, _, last = struct.unpack_from("<2IB", data, position + 12)
+			if last: return result
+			if start * 0x800 <= position: raise ValueError("The credits stream's block chain does not advance")
+			position = start * 0x800; continue
+		if sectors == 0: raise ValueError(f"Credits stream record {position:#x} has no length")
+		if kind == 0x15 and data[position + 12] == 0: result.append(("audio", data[position + 13], u32(data, position + 16), data[position + 0x800:position + 0x800 + size]))
+		elif kind != 0x15: result.append(("page", data[position:position + sectors * 0x800]))
+		position += sectors * 0x800
+def credits_audio_cli(): print(json.dumps(export_credits(), indent=2))
+def export_credits():
+	"""Writes the song of the credits stream as the one voice of ST57."""
+	chunks = [record for record in credits_records() if record[0] == "audio"]; left, right = (array("h", spu_adpcm(b"".join(record[3] for record in chunks if record[1] == channel))) for channel in (0, 1)); pcm = array("h", bytes(4 * len(left))); pcm[0::2] = left; pcm[1::2] = right
+	directory = ROOT / "assets/levels/ST57/audio"; directory.mkdir(parents=True, exist_ok=True); target = directory / "credits.ogg"; write_output(target, encode_ogg(2, CREDITS_RATE, pcm.tobytes()))
+	entry = {"id": CREDITS_STREAM, "source": "COMMON/STAFF.BIN", "file": "res://assets/levels/ST57/audio/credits.ogg", "file_sha256": hashlib.sha256(target.read_bytes()).hexdigest(), **pcm_metadata(2, CREDITS_RATE, pcm.tobytes())}
+	write_output(directory / "manifest.json", json.dumps({"source": "Credits stream (SLES 0x8001BAC8)", "entries": [entry]}, indent="\t") + "\n"); return entry
 def convert_audio(workers=None):
 	from concurrent.futures import ThreadPoolExecutor
 	wavs = sorted((ROOT / "assets").rglob("*.wav")); converted = {}; failed = {}
@@ -863,7 +885,7 @@ from disc import disc_files
 
 if __name__ == '__main__':
 	import sys
-	commands = {'audio': 'audio_cli', 'opening-audio': 'opening_audio_cli'}
+	commands = {'audio': 'audio_cli', 'opening-audio': 'opening_audio_cli', 'credits-audio': 'credits_audio_cli'}
 	if len(sys.argv) < 2 or sys.argv[1] not in commands: raise SystemExit('Choose: ' + ', '.join(commands))
 	command = sys.argv.pop(1)
 	globals()[commands[command]]()

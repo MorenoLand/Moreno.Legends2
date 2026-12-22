@@ -2425,27 +2425,57 @@ def runner_closure(recompiler, roots):
 		seen[entry] = function; work.extend(call for call in function.calls if call not in seen)
 	return seen, hardware, errors
 RUNNER_SUBSTAGE_BANK = 0x8013C800
-RUNNER_SUBSTAGE_BANKS = {"ST0F": {"pack": "ST0F01.BIN", "offset": 0}, "ST12": {"pack": "ST1201.BIN", "offset": 0x134C}, "ST13": {"pack": "ST1301.BIN", "section": 0x11000, "offset": 0x2530}, "ST14": {"pack": "ST1401.BIN", "offset": 0x1980}, "ST1C": {"pack": "ST1C01.BIN", "offset": 0xFAC, "loads": {0xA3: ("ST1C01.BIN", 0xFAC, 1), 0xA4: ("ST1C02.BIN", 0, 0)}}, "ST3C": {"loads": {0x105: ("ST3C02.BIN", 0x7AC, 1)}}}  # sub-stage 1 of the Manda ruins: the final zone's actor bank (classes 0x24, 0x2B, 0x3E); ST1C01: the actor bank of the post-boss scene 0x13 (classes 0x5D, 0x5A, 0x2F, 0x59, 0x68: the offset skips the player-clip block it shares with the stage archive)
+RUNNER_SUBSTAGE_BANKS = {"ST0F": {"pack": "ST0F01.BIN", "offset": 0}, "ST12": {"pack": "ST1201.BIN", "offset": 0x134C}, "ST13": {"pack": "ST1301.BIN", "section": 0x11000, "offset": 0x2530}, "ST14": {"pack": "ST1401.BIN", "offset": 0x1980}, "ST1C": {"pack": "ST1C01.BIN", "offset": 0xFAC}}  # sub-stage 1 of the Manda ruins: the final zone's actor bank (classes 0x24, 0x2B, 0x3E); ST1C01: the actor bank of the post-boss scene 0x13 (classes 0x5D, 0x5A, 0x2F, 0x59, 0x68: the offset skips the player-clip block it shares with the stage archive)
 def runner_substage_bank(name, data=False):
 	"""The actor model bank of a stage's sub-stage pack (ST<nn>01.BIN section 0, an uncompressed type-10 section: the bank table sits `offset` bytes after the 0x30 byte header), which the original area set-up loads at 0x8013C800 and points the model bank pointer (scratch 0x1F800074) at; the runner preloads it there."""
 	rule = RUNNER_SUBSTAGE_BANKS.get(name)
 	if not rule: return {}
-	result = {}
-	if "pack" in rule:  # a rule without a pack only lists disc reads ("loads")
-		pack = (ROOT / "build/disc-assets/DAT" / rule["pack"]).read_bytes(); section = rule.get("section", 0)
-		if section: bank = disc.decompress_section(pack, section)[0][rule["offset"]:]  # a compressed pack section (ST1301)
-		else: size = struct.unpack_from("<I", pack, 4)[0]; bank = pack[0x30 + rule["offset"]:0x30 + size]
-		if RUNNER_SUBSTAGE_BANK + len(bank) > RUNNER_ROOT_BANK: raise ValueError(f"{name} sub-stage bank overflows its loader bank")
-		result = {"bank1": {"address": RUNNER_SUBSTAGE_BANK, "size": len(bank), "file": f"{name}.bank1.bin", "models_directory": rule["pack"][:-4] + f"_{section:05X}"}}
-		if data: result["bank1_data"] = bank
-	if rule.get("loads"):  # disc reads the original queues (SLES 0x8001B2D8, file id at command +2): ST1C scene 0x13 asks for file 0xA3 (ST1C01) at tick 2462 and 0xA4 (ST1C02) at tick 7444. Bank 1 is the sub-stage bank at 0x8013C800 (scratch parity 1); ST1C02 is a type-10 archive without the player-clip prefix, 12 models (it adds class 0x1D, the door guards) that fits the 0x18000 bytes of bank 0, which it replaces (its textures also upload the palette rows 505/506/508 of areas 3 and 4)
-		loads = {}
-		for file_id, (pack_name, offset, bank) in rule["loads"].items():
-			pack = (ROOT / "build/disc-assets/DAT" / pack_name).read_bytes(); size = struct.unpack_from("<I", pack, 4)[0]; blob = pack[0x30 + offset:0x30 + size]; address = RUNNER_SUBSTAGE_BANK if bank else RUNNER_MODEL_BANK
-			if address + len(blob) > (RUNNER_ROOT_BANK if bank else RUNNER_SUBSTAGE_BANK): raise ValueError(f"{name} file {file_id:#x} overflows its loader bank")
-			loads[str(file_id)] = {"address": address, "size": len(blob), "file": f"{name}.bank_{file_id:02x}.bin", "models_directory": pack_name[:-4] + "_00000", "bank": bank, "vram": f"{name}.bank_{file_id:02x}.vram.bin"}; (result.setdefault("bank_loads_data", {}).__setitem__(file_id, blob) if data else None)
-		result["bank_loads"] = loads
+	pack = (ROOT / "build/disc-assets/DAT" / rule["pack"]).read_bytes(); section = rule.get("section", 0)
+	if section: bank = disc.decompress_section(pack, section)[0][rule["offset"]:]  # a compressed pack section (ST1301)
+	else: size = struct.unpack_from("<I", pack, 4)[0]; bank = pack[0x30 + rule["offset"]:0x30 + size]
+	if RUNNER_SUBSTAGE_BANK + len(bank) > RUNNER_ROOT_BANK: raise ValueError(f"{name} sub-stage bank overflows its loader bank")
+	result = {"bank1": {"address": RUNNER_SUBSTAGE_BANK, "size": len(bank), "file": f"{name}.bank1.bin", "models_directory": rule["pack"][:-4] + f"_{section:05X}"}}
+	if data: result["bank1_data"] = bank
 	return result
+RUNNER_READ, RUNNER_PRELOADED = 0x8001B2D8, ("ST0F", "ST12", "ST13", "ST14")  # SLES: queues a disc file read; the stages whose sub-stage bank is preloaded instead
+def runner_vram_patch(source, label):
+	"""The video memory bytes a file's texture records write: span count, (start, length) pairs, then the bytes of the spans; None without texture records."""
+	import re, world
+	clear, full = bytearray(1024 * 512 * 2), bytearray(b"\xFF" * (1024 * 512 * 2))
+	if not world.texture_uploads(source, clear, label) or not world.texture_uploads(source, full, label): return None
+	written = (int.from_bytes(clear, "little") ^ int.from_bytes(full, "little")).to_bytes(len(clear), "little").translate(bytes([1]) + bytes(255)); spans = [match.span() for match in re.finditer(b"\x01+", written)]  # both images agree only on the bytes the records write
+	return struct.pack(f"<{1 + 2 * len(spans)}I", len(spans), *(value for start, end in spans for value in (start, end - start))) + b"".join(clear[start:end] for start, end in spans)
+def runner_stream(name, data=False):
+	"""The stream the credits stage plays (SLES 0x8001BAC8): its length in chunks (the clock at 0x8019E20C), the seconds of a chunk, and the pages uploaded after the chunk they follow in the file."""
+	if name != "ST57": return {}
+	import audio; pages, clock, count = [], 0, 0
+	for record in audio.credits_records():
+		if record[0] == "audio": clock = record[2]; count = max(count, len(record[3]))
+		else: pages.append({"clock": clock, "vram": f"{name}.page_{len(pages):02d}.vram.bin", **({"vram_data": runner_vram_patch(record[1], "STAFF")} if data else {})})
+	return {"stream": {"file": audio.CREDITS_STREAM, "chunks": clock + 1, "chunk_seconds": count / 16 * 28 / audio.CREDITS_RATE, "pages": pages}}
+def runner_pack_loads(name, data=False):
+	"""The packs the stage's overlay reads while it runs (calls of 0x8001B2D8 with the file id as a constant): the loader puts a pack's model archive (a type-10 section) in the bank that is not in use (0x80018B04), and the table follows the clip blocks whose lengths carry bit 31 or 30 (0x80023040)."""
+	if name in RUNNER_PRELOADED: return {}
+	overlay = (ROOT / "build/disc-assets/DAT" / runner_stage(name)["overlay"]).read_bytes()[0x30:]; words = struct.unpack(f"<{len(overlay) // 4}I", overlay[:len(overlay) // 4 * 4]); names = runner_file_names(); ids = []
+	for index, word in enumerate(words):
+		if word != 0x0C000000 | (RUNNER_READ >> 2 & 0x3FFFFFF): continue
+		file_id = next((words[at] & 0xFFFF for at in [index + 1, *range(index - 1, max(index - 25, -1), -1)] if words[at] >> 16 == 0x2404), None)
+		if file_id in names and file_id not in ids: ids.append(file_id)
+	loads = {}
+	for file_id in ids:
+		pack = (ROOT / "build/disc-assets/DAT" / f"{names[file_id]}.BIN").read_bytes(); kind, size = struct.unpack_from("<2I", pack); entry, stem = {}, f"{name}.bank_{file_id:02x}"
+		if kind == 0x0A:
+			blob, table = pack[0x30:0x30 + size], 0
+			while struct.unpack_from("<I", blob, table)[0] & 0xC0000000: table += struct.unpack_from("<I", blob, table)[0] & 0x3FFFFFFF
+			if len(blob) > RUNNER_SUBSTAGE_BANK - RUNNER_MODEL_BANK: raise ValueError(f"{name} file {file_id:#x} overflows its loader bank")
+			entry = {"size": len(blob), "table": table, "file": f"{stem}.bin", "models_directory": f"{names[file_id]}_00000"}
+			if data: entry["data"] = blob
+		patch = runner_vram_patch(pack, names[file_id])
+		if patch:
+			entry["vram"] = f"{stem}.vram.bin"
+			if data: entry["vram_data"] = patch
+		if entry: loads[str(file_id)] = entry
+	return loads
 RUNNER_FILE_TABLES, RUNNER_SELECTORS, RUNNER_FIRST_STAGE_FILE = (0x800DBAB4, 0x800DBB70), 0x800DC188, 0x3A  # GAME: file ids of each stage's archive and overlay, and the function per stage (called by 0x800BA7B0 before a stage loads) that rewrites them by story byte and flags
 def runner_file_names():
 	"""File id to name of the DAT stage files: ids run from 0x3A in name order (the sizes in the SLES file table 0x800684A0 confirm it)."""
@@ -2503,7 +2533,7 @@ def export_runner(stages=None, output_dir=None, trace=False):
 		emitter = MipsEmitter(image, unit_of, hle, trace); overlay = [function for function in seen.values() if function and unit_of(function.entry) == "ovl"]; overlays[name] = (emitter, overlay)
 		for function in seen.values():
 			if function and unit_of(function.entry) == "engine" and function.entry not in engine: engine[function.entry] = (emitter, function)
-		manifest["stages"][name] = {"unit": f"{name}.gd", "image": f"{name}.bin", "base": RUNNER_OVERLAY_BASE, "functions": len(overlay), "code_end": end, "vram": f"{name}.vram.bin", "models_directory": f"{name}_{runner_stage(name)['models']:05X}" if runner_stage(name)["models"] is not None else f"{name}_none", "attach": runner_attach_rule(name), **runner_stage_blobs(name, image), **runner_substage_bank(name), **runner_archives(name, image)}
+		manifest["stages"][name] = {"unit": f"{name}.gd", "image": f"{name}.bin", "base": RUNNER_OVERLAY_BASE, "functions": len(overlay), "code_end": end, "vram": f"{name}.vram.bin", "models_directory": f"{name}_{runner_stage(name)['models']:05X}" if runner_stage(name)["models"] is not None else f"{name}_none", "attach": runner_attach_rule(name), **runner_stage_blobs(name, image), **runner_substage_bank(name), "bank_loads": runner_pack_loads(name), **runner_stream(name), **runner_archives(name, image)}
 	for name in modules:
 		image = MipsImage(module=name); recompiler = MipsRecompiler(image); entries, end = runner_overlay_entries(recompiler)
 		seen, found, failed = runner_closure(recompiler, entries + list(RUNNER_ENGINE_ROOTS) + runner_engine_pointers(image) + sorted(hle)); hardware.update(found); errors += failed
@@ -2530,11 +2560,11 @@ def export_runner(stages=None, output_dir=None, trace=False):
 			if blobs.get(kind): write_output(output / f"{name}.{kind}.bin", blobs.pop(kind + "_data"))
 		if name in RUNNER_SUBSTAGE_BANKS:
 			banks = runner_substage_bank(name, True)
-			if "bank1_data" in banks: write_output(output / f"{name}.bank1.bin", banks["bank1_data"])
-			for file_id, blob in banks.get("bank_loads_data", {}).items(): write_output(output / f"{name}.bank_{file_id:02x}.bin", blob)
-			loaded = bytearray(runner_vram(name))  # the textures each queued pack uploads (SLES 0x8001B2D8 reads) are applied cumulatively, in load order
-			for file_id, (pack_name, _, _) in RUNNER_SUBSTAGE_BANKS[name].get("loads", {}).items():
-				import world; world.texture_uploads((ROOT / "build/disc-assets/DAT" / pack_name).read_bytes(), loaded, "DAT/" + pack_name); write_output(output / f"{name}.bank_{file_id:02x}.vram.bin", bytes(loaded))
+			write_output(output / f"{name}.bank1.bin", banks["bank1_data"])
+		for entry in runner_pack_loads(name, True).values():
+			for kind, blob in (("file", entry.get("data")), ("vram", entry.get("vram_data"))):
+				if blob: write_output(output / entry[kind], blob)
+		for page in runner_stream(name, True).get("stream", {}).get("pages", []): write_output(output / page["vram"], page["vram_data"])
 		for key, (blob, root, overlay, archive) in runner_archives(name, image, True).items():
 			write_output(output / f"{name}.{key}.models.bin", blob); write_output(output / f"{name}.{key}.vram.bin", runner_vram(name, overlay, archive))
 			if root: write_output(output / f"{name}.{key}.root.bin", root)

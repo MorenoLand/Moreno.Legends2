@@ -126,6 +126,7 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 		for name, function in [("hud", ui.hud_cli), ("projectile", ui.export_projectile), ("menu", ui.export_menu), ("dialogue", ui.export_dialogue), ("mission_banner", ui.export_mission_banner), ("game_over", ui.export_game_over), ("title_font", ui.export_title_font)]: task(name, function)
 		task("fades", lambda: ui.export_fades(source, ROOT / "assets/fades")); task("slot_symbols", ui.export_slot_symbols)
 	if "audio" in only: task("audio", lambda: audio.export_audio(cue)); task("audio_library", lambda: audio.export_library(source, ROOT / "assets/library/audio")); task("zone_audio", lambda: audio.export_zone_audio(source)); task("game_over_audio", audio.export_game_over_audio)
+	if "audio" in only and (not stages or "ST57" in stages): task("credits_audio", audio.export_credits)
 	if "audio" in only and cue is not None and (not stages or "ST0B" in stages): task("scene_audio", lambda: cinematics.export_scene_audio(cue, source / "DAT", ROOT / "assets/levels/ST0B/audio"))
 	if "cinematics" in only: task("opening", cinematics.export_opening); task("opening_effects", cinematics.export_opening_effects); task("intro_scene", cinematics.export_intro_scene); task("intro_player", lambda: cinematics.export_scene_player_clips("ST39")); task("flutter_exhaust", cinematics.export_flutter_exhaust)
 	if "media" in only:

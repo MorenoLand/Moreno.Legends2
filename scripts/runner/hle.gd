@@ -83,7 +83,7 @@ func tick() -> void:
 			pending.append(fade)
 	fades = pending
 	machine.put32(0x80078DC8, machine.s32(0x80078DC8) & ~1)
-	machine.put16(0x80078DBA, machine.u16(0x80078DBA) & ~1)
+	machine.put16(0x80078DBA, machine.u16(0x80078DBA) & ~1 | int(bridge.stream_active))
 
 
 ## GAME 0x800B0314: the original render submission; the port draws the world.
