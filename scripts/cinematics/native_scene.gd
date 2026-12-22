@@ -25,6 +25,7 @@ var program_index := 0
 var operation_started := false
 var operation_tick := 0
 var message_busy := false
+var menu_open := false
 var message_failed := false
 var finishing := false
 var running := false
@@ -598,9 +599,9 @@ func _fade_hold(code: int) -> void:
 	await host.transition_overlay.hold_wipe(code)
 	fade_busy = false
 func _development_menu() -> void:
-	message_busy = true
+	message_busy = true; menu_open = true
 	await preload("res://scripts/ui/menus/development_menu.gd").open(host)
-	message_busy = false
+	message_busy = false; menu_open = false
 func _fade(code: int, wait := true) -> void:
 	fade_busy = wait; faded = true
 	await host.transition_overlay.request(code)
@@ -726,7 +727,7 @@ func _floor_follow(node: Node3D, reference: float, bounds: Array) -> void:
 	var origin := Vector3(node.global_position.x, reference, node.global_position.z); var hit: Dictionary = preload("res://scripts/world/actors/native_actor_motion.gd").ray(node, origin + Vector3.UP * (-float(bounds[2]) / 256.0 + 0.125), Vector3(origin.x, minf(host.bounds.position.y, origin.y) - 0.125, origin.z))
 	if not hit.is_empty() and (hit["normal"] as Vector3).y > 0.0: node.global_position.y = (hit["position"] as Vector3).y
 func _unhandled_input(event: InputEvent) -> void:
-	if not running or finishing or not event.is_action_pressed("ui_cancel"): return
+	if not running or finishing or menu_open or not event.is_action_pressed("ui_cancel"): return
 	get_viewport().set_input_as_handled()
 	if not skip_locked: skip_requested = true; _skip_scene()
 func _skip_scene() -> void:

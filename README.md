@@ -18,7 +18,7 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Debug area | ST00 | 2 | Port scripts only | Yes | - |
 | Sulphur-Bottom opening | ST02 | 2 | Port scripts only | Yes | - |
 | Flutter opening | ST03 | 4 | Port scripts only | Yes | - |
-| Flutter | ST04, ST05, ST06, ST07 | 15 | Port scripts only | Yes | Runner support exists (ST04–ST07 are in the runner stage list) but is switched off until it is tested in play; purchases and repairs are not verified |
+| Flutter | ST04, ST05, ST06, ST07 | 15 | All stages | Yes | The shop, item development and diary menus and the flight are port code |
 | Yosyonke City | ST08, ST09, ST0A, ST0B, ST0C, ST47 | 16 | Some stages | Yes | ST08 and ST0B stay on port scripts (landing, scene 0x27 do not run on the original code) |
 | Calinca Tundra | ST0D, ST0E | 5 | All stages | Yes | - |
 | Abandoned Mine | ST0F | 13 | All stages | Yes | - |

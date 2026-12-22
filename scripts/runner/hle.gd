@@ -176,6 +176,12 @@ func h_800C0B0C() -> void:
 		machine.run_original(0x800C0B0C)
 
 
+## GAME 0x800C0B78(scene): the start itself; the shop and development flags (0x6FF, 0x6FD) reach it without 0x800C0B0C.
+func h_800C0B78() -> void:
+	if not bridge.blocked_scenes.has(R[4]):
+		machine.run_original(0x800C0B78)
+
+
 ## SLES 0x800427A0(start, kind, end, second_kind, owner, flags, hit_word): registers an attack segment; the host also tests it against the port's enemies.
 func h_800427A0() -> void:
 	var start := R[4]

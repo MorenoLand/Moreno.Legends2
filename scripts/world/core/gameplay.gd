@@ -1,5 +1,6 @@
 @tool
 extends Node3D
+const DIARY := preload("res://scripts/ui/menus/diary_menu.gd")
 signal prepared(success: bool)
 signal room_changed(stage: String, area: int)
 signal stage_transition_requested(route: Dictionary)
@@ -59,6 +60,7 @@ var dialogue_box: Control
 var event_script: Node
 var native_scenes: Node
 var event_flags: Dictionary = {}
+var diary_pending := false
 var actor_route: Dictionary = {}
 var actor_models: Dictionary = {}
 var preparation_finished := false
@@ -242,10 +244,11 @@ func _ready() -> void:
 func _commit_story_state() -> void:
 	_sync_outfit_override()
 	var story := int(native_context.get("native_save_byte14", 0)); var pending := int(native_context.get("native_save_byte15", story))
-	if pending == story: return
-	var flags: Dictionary = native_context.get("event_flags", {})
-	for id in range(0x580, 0x660): flags.erase(id); flags.erase(str(id))
-	native_context["native_save_byte14"] = pending; native_context["event_flags"] = flags
+	if pending != story:
+		var flags: Dictionary = native_context.get("event_flags", {})
+		for id in range(0x580, 0x660): flags.erase(id); flags.erase(str(id))
+		native_context["native_save_byte14"] = pending; native_context["event_flags"] = flags
+	DIARY.unlock(native_context)
 func _select_area(index: int, transition: bool = false) -> bool:
 	_commit_story_state()
 	if streaming_rooms: return await _select_stream_room(index, transition)
@@ -641,7 +644,8 @@ func _native_dialogue_command(stage: String, index: int, opcode: int, arguments:
 	if opcode == 0x1A and source.has("xa_id"): play_voice(stage, int(source["xa_id"]) & 0xFFFF)
 	if opcode == 0x0C: voice_hold = true
 	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FF and preload("res://scripts/ui/menus/shop_menu.gd").supports(stage): shop_pending = true; shop_stage = stage; _release_shop_message.call_deferred()
-	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FD and stage == "ST04" and FileAccess.file_exists("res://assets/development/development.json"): development_pending = true
+	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FD and stage in ["ST04", "ST19"] and FileAccess.file_exists("res://assets/development/development.json"): development_pending = true
+	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == DIARY.OPEN_FLAG and stage == DIARY.DIARY_STAGE and FileAccess.file_exists("res://assets/diary/diary.json"): diary_pending = true
 	if opcode == 0x3C and str(source.get("effect", "")) == "stage_request" and stage == "ST04" and str(source["destination_stage"]) == "ST01" and int(source["destination_area"]) == 0 and (bool(get_parent().get("flutter_fly_anytime")) or preload("res://scripts/world/flutter/flutter_travel.gd").available(self)): flutter_pending = true
 	elif opcode == 0x3C and str(source.get("effect", "")) == "stage_request": _begin_message_stage_request.call_deferred(source)
 	var mutation: Dictionary = source.get("native_context_mutation", {})
@@ -655,10 +659,11 @@ func _run_shop() -> void:
 	shop_pending = false
 	var flags: Dictionary = native_context.get("event_flags", {}); var shop := preload("res://scripts/ui/menus/shop_menu.gd").new(); $HUD.add_child(shop)
 	await shop.run(self, shop_stage, 1 if bool(flags.get(0x6FE, flags.get("1790", false))) else 0)
+	for id in [0x6FF, "1791"]: flags.erase(id)
 	if is_instance_valid(shop): shop.queue_free()
 func _run_development() -> void:
 	development_pending = false
-	var scene_path := "res://assets/levels/ST04/scene_30.json"
+	var scene_path := "res://assets/levels/%s/scene_30.json" % manifest_path.get_base_dir().get_file()
 	if not FileAccess.file_exists(scene_path): await preload("res://scripts/ui/menus/development_menu.gd").open(self); return
 	# Scene 0x30: the Lab (area 2) with Roll, a fixed camera and the menu, then back to the saved pose on the bridge.
 	var area := int(areas[area_picker.selected]["index"]); var parent: Node3D = room_stream.room_root(manifest_path.get_base_dir().get_file(), area) if streaming_rooms else level
@@ -734,6 +739,7 @@ func _use_map_interaction(interaction: Dictionary) -> void:
 	if not is_inside_tree(): return
 	if not success: push_error("Native map interaction did not execute in %s:%d" % [stage, int(interaction["runtime_index"])])
 	if slots: await preload("res://scripts/ui/menus/slot_machine.gd").play(self, $HUD)
+	if diary_pending: diary_pending = false; await DIARY.open(self)
 	loading = false; area_picker.disabled = false; player.set_physics_process(true)
 func native_scene_area(area: int, position_raw: Array, facing_raw: int) -> bool:
 	var index := -1

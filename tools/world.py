@@ -1641,6 +1641,23 @@ def export_development(source_dir=None, output_dir=None):
 	source_info = {"origin": f"DAT/{DEVELOPMENT_STAGE}T.BIN", "overlay_base": f"0x{SHOP_BASE:08X}", "runtime_message_base": f"0x{DEVELOPMENT_BANK:08X}", "message_count": len(entries), "scene": "GAME table 0x800DC490[0x30] -> hook 0x80078DC0 = 0x800EE228 (states 0x800EE264/0x800EE454/0x800EE4B0); started by flag 0x6FD (ST04T 0x800E79B4, message 0x4E)", "menu_states": "table 0x800F41CC (0x800EAACC main, 0x800EBAB0 development, 0x800EADD4 change weapon, 0x800EB1FC improve)", "recipes": f"0x{DEVELOPMENT_RECIPES:08X}", "weapon_costs": f"0x{DEVELOPMENT_COST_POINTERS:08X}", "weapon_caps": f"GAME0x{DEVELOPMENT_MAX_LEVELS:08X}", "cost_rule": "ST04T 0x800EDBA4: cost[weapon][level][stat]; byte 0x8009C82D 0: cost - cost / 10, 1: unchanged, 2: cost + cost / 10; at most 9,999,999"}
 	write_output(output / "development.json", json.dumps({"source": source_info, "message_calls": [], "messages": entries, "development": data}, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
 	write_output(output / "manifest.json", json.dumps({"schema": 2, "banks": {DEVELOPMENT_STAGE: {"file": "development.json", "runtime_message_base": f"0x{DEVELOPMENT_BANK:08X}", "messages": len(entries)}}}, indent=1) + "\n", encoding="utf-8"); return {"messages": len(entries), "recipes": len(recipes), "weapons": len(weapons)}
+DIARY_OUTPUT = SHOP_ROOT / "assets/diary"
+"""Roll's diary (scene 0x74 of ST05T, started by dialogue flag 0x690): the overlay message bank with one message per entry and the title bank of its list."""
+DIARY_STAGE = "ST05"
+DIARY_BANK = 0x800EA0B0
+DIARY_TITLES = 0x800E9E20
+DIARY_CANCEL = 0x27
+def export_diary(source_dir=None, output_dir=None):
+	"""The message bank holds 41 pages plus the list heading; a title is its text up to command FB 1F, indexed by the same entry code (0x27 closes the list)."""
+	source = Path(source_dir) if source_dir else SHOP_ROOT / "build/disc-assets"; output = Path(output_dir) if output_dir else DIARY_OUTPUT; output.mkdir(parents=True, exist_ok=True); blob = (source / "DAT" / f"{DIARY_STAGE}T.BIN").read_bytes()
+	bank = 0x30 + DIARY_BANK - SHOP_BASE; titles = 0x30 + DIARY_TITLES - SHOP_BASE; table = [read_u16(blob, bank + 2 * index) for index in range(42)]; rows = [read_u16(blob, titles + 2 * index) for index in range(40)]
+	if table[0] != 86 or any(a > b for a, b in zip(table, table[1:])) or rows[0] != 82 or any(a > b for a, b in zip(rows, rows[1:])): raise ValueError("ST05T diary banks not found")
+	end = blob.index(b"\xff", bank + table[41]) + 1 - bank; names = []; entries = shop_message_entries(blob, bank, end, 42, DIARY_BANK)
+	for start in rows:
+		names.append(__import__("ui").decode_native_text(blob[titles + start:blob.index(b"\xfb\x1f\xff", titles + start)], False).strip())
+	source_info = {"origin": f"DAT/{DIARY_STAGE}T.BIN", "overlay_base": f"0x{SHOP_BASE:08X}", "runtime_message_base": f"0x{DIARY_BANK:08X}", "message_count": len(entries), "titles": f"0x{DIARY_TITLES:08X}", "scene": "GAME table 0x800DC490[0x74] -> 0x800E76D0 (list state 0x800E78C8, reading state 0x800E7AC4); started by flag 0x690 (message 11)", "unlock_rule": "SLES0x80051710, per area start"}
+	write_output(output / "diary.json", json.dumps({"source": source_info, "message_calls": [], "messages": entries, "titles": names, "cancel": DIARY_CANCEL}, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
+	write_output(output / "manifest.json", json.dumps({"schema": 2, "banks": {DIARY_STAGE: {"file": "diary.json", "runtime_message_base": f"0x{DIARY_BANK:08X}", "messages": len(entries)}}}, indent=1) + "\n", encoding="utf-8"); return {"messages": len(entries), "titles": len(names)}
 
 from disc import decompress_section, write_output
 from disc import read_u16

@@ -64,6 +64,7 @@ var reload_area := -1
 const CREDITS_STAGE := "ST57"
 const STREAM_CLOCK := 0x8019E20C
 const STORY_BYTE := 0x8009C7FD
+const MENU_SCENES := [0x08, 0x30, 0x74]  # shop (flag 0x6FF), item development (flag 0x6FD) and Roll's diary (flag 0x690): the port's own menus play them in every stage
 const BANK_POINTER := 0x1F800074
 ## The map's placement table (4 + 8 bytes per placement; byte +3 low bits are the placement state GAME 0x800C010C writes and 0x800C00D4 reads).
 const PLACEMENTS := 0x1F80008C
@@ -261,7 +262,7 @@ func _loaded(opened := true) -> void:
 	port_classes = manifest["attach"]["port_classes"]
 	lift_classes = manifest["attach"].get("lift_classes", [])
 	barriers.load_stage(stage)
-	for scene in manifest["attach"]["port_scenes"]:
+	for scene in manifest["attach"]["port_scenes"] + MENU_SCENES:
 		session.hle.bridge.blocked_scenes[int(scene)] = true
 	var flags: Dictionary = gameplay.native_context.get("event_flags", {})
 	for latch in [DOOR_LATCH, str(DOOR_LATCH)]: flags.erase(latch)

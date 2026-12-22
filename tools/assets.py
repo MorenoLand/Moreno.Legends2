@@ -158,6 +158,7 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 	if "world" in only and (not stages or "ST47" in stages): task("joseph_room_scene", cinematics.export_joseph_room_scene)
 	if "world" in only and (not stages or any(stage in stages for stage in world.SHOP_STAGES)): task("shops", world.export_shops)
 	if "world" in only and (not stages or world.DEVELOPMENT_STAGE in stages): task("development", world.export_development)
+	if "world" in only and (not stages or world.DIARY_STAGE in stages): task("diary", world.export_diary)
 	if "world" in only and not stages: task("actor_coverage", world.export_actor_coverage)
 	if "world" in only: task("lighting", world.lighting_cli); task("depth_cue", lambda: world.export_depth_cue(source / "DAT", ROOT / "assets/levels")); task("weather", lambda: world.export_weather(source / "DAT", ROOT / "assets/weather"))
 	if "world" in only: task("area_roofs", lambda: world.export_area_roofs(source / "DAT", ROOT / "assets/levels"))
