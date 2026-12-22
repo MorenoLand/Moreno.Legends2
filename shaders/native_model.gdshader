@@ -95,12 +95,12 @@ void fragment() {
 	}
 	if (doorway_aperture_enabled) {
 		// Doorway depth walls exist only for the view through the opening; hide them wherever the eye ray does not enter through the nearer mouth.
-		vec3 eye_point = INV_VIEW_MATRIX[3].xyz; int across = doorway_aperture_axis == 0 ? 2 : 0; float eye_depth = eye_point[doorway_aperture_axis];
+		vec3 eye_point = INV_VIEW_MATRIX[3].xyz; bool along_x = doorway_aperture_axis == 0; float eye_depth = along_x ? eye_point.x : eye_point.z;
 		if (eye_depth < doorway_aperture_depths.x || eye_depth > doorway_aperture_depths.y) {
-			float mouth = eye_depth < doorway_aperture_depths.x ? doorway_aperture_depths.x : doorway_aperture_depths.y; float span = portal_world_position[doorway_aperture_axis] - eye_depth;
+			float mouth = eye_depth < doorway_aperture_depths.x ? doorway_aperture_depths.x : doorway_aperture_depths.y; float span = (along_x ? portal_world_position.x : portal_world_position.z) - eye_depth;
 			if (abs(span) < 0.000001) { discard; }
 			vec3 crossing = mix(eye_point, portal_world_position, (mouth - eye_depth) / span);
-			if (abs(crossing[across] - doorway_aperture_center[across]) > doorway_aperture_half.x - 0.002 || abs(crossing.y - doorway_aperture_center.y) > doorway_aperture_half.y - 0.002) { discard; }
+			if (abs(along_x ? crossing.z - doorway_aperture_center.z : crossing.x - doorway_aperture_center.x) > doorway_aperture_half.x - 0.002 || abs(crossing.y - doorway_aperture_center.y) > doorway_aperture_half.y - 0.002) { discard; }
 		}
 	}
 	bool aperture_required = false; bool aperture_visible = false; vec3 eye = INV_VIEW_MATRIX[3].xyz;
