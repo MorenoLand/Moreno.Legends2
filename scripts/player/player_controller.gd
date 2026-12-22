@@ -1265,6 +1265,9 @@ func _update_hurt(delta: float) -> void:
 				if hurt_damage < 0: hurt_damage = 0; hurt_hits = 0
 		return
 	hurt_ticks += delta * TICK_HZ
+	# On ice (+0xBD, GAME 0x800CD93C) the landing and a defeated player's slide lose only 0x10 per tick.
+	var on_ice := ice_slip_ticks > 0
+	if on_ice and hurt_phase in ["land", "recover"]: hurt_push = hurt_push.move_toward(Vector3.ZERO, 16.0 * TICK_HZ * TICK_HZ / 4096.0 * delta)
 	var info: Dictionary = native_clips.get(hurt_clip, {})
 	var length := int(info.get("durationTicks", 0))
 	var back := hurt_clip in ["clip_038", "clip_039", "clip_040", "clip_041"]
@@ -1301,12 +1304,12 @@ func _update_hurt(delta: float) -> void:
 		hurt_ticks = 0.0
 		if health >= 0 or hurt_hard: _play_hurt_clip()
 	elif hurt_phase == "recover":
-		# Substate 4 (0x800C8D90): the slide slows by 0x40 per tick and the state ends when it stops.
-		hurt_push = hurt_push.move_toward(Vector3.ZERO, 64.0 * TICK_HZ * TICK_HZ / 4096.0 * delta)
+		# Substate 4 (0x800C8D90): the slide slows by 0x40 per tick and the state ends when it stops; on ice a living player leaves it at once and keeps the speed (0x800C8DF0).
+		if not on_ice: hurt_push = hurt_push.move_toward(Vector3.ZERO, 64.0 * TICK_HZ * TICK_HZ / 4096.0 * delta)
 		## Off ice the slide throws the brake sparks (0x800C8FE8).
-		if not hurt_push.is_zero_approx() and ice_slip_ticks <= 0 and int(hurt_ticks) != int(hurt_ticks - delta * TICK_HZ) and int(hurt_ticks) & 1 == 0: _foot_spark(11 if int(hurt_ticks) & 3 == 0 else 14)
-		if hurt_push.is_zero_approx():
-			hurt_push = Vector3.ZERO
+		if not hurt_push.is_zero_approx() and not on_ice and int(hurt_ticks) != int(hurt_ticks - delta * TICK_HZ) and int(hurt_ticks) & 1 == 0: _foot_spark(11 if int(hurt_ticks) & 3 == 0 else 14)
+		if hurt_push.is_zero_approx() or on_ice and health >= 0:
+			hurt_push = Vector3.ZERO; ice_sliding = false
 			if health < 0:
 				hurt_phase = "dead"
 				died.emit()
