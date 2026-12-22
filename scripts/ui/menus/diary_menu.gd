@@ -90,6 +90,5 @@ func _draw_list() -> void:
 		var index := base + row; var y := LIST_ORIGIN.y - offset + 16 * row
 		if index < 0 or index >= list_codes.size() or y < LIST_ORIGIN.y - 6 or y > LIST_ORIGIN.y + 16 * (ROWS - 1): continue
 		var title := str(diary["titles"][list_codes[index] & 0x7F]); _draw_text(Vector2(LIST_ORIGIN.x, y + 3.0 + font.get_ascent(12)), (String.chr(UNREAD_COLOUR) + title) if list_codes[index] & UNREAD else title, Color.WHITE)
-	if scroll > 0: _draw_arrow(PackedVector2Array([Vector2(233, 100), Vector2(243, 100), Vector2(238, 93)]))
-	if list_codes.size() - scroll > ROWS: _draw_arrow(PackedVector2Array([Vector2(233, 177), Vector2(243, 177), Vector2(238, 184)]))
+	SCROLL_BAR.draw(self, Vector2(234, 87), list)
 	var bob: int = [2, 2, 2, 1, 1, 0, -1, -1, -2, -2, -2, -1, -1, 0, 1, 1][(ticks >> 1) & 15]; list_hand.select_at(Vector2(HAND_X + bob, LIST_ORIGIN.y + 16 * int(list["cursor"])))
