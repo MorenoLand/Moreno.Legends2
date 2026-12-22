@@ -74,7 +74,7 @@ func configure(player: Node3D, path: String, music_role: String = "music") -> vo
 	player.add_child(movement)
 	player.footstep.connect(_footstep)
 	player.clip_sound.connect(play_sound)
-	player.fired.connect(_fire)
+	player.fired.connect(_fire.bind(player))
 	player.jumped.connect(func(): _effect(movement, "jump"))
 	player.landed.connect(func(): _effect(movement, "land"))
 	if OS.has_feature("web"): _warm_sounds.call_deferred(["jump", "land", "footstep", "footstep_alternate", "buster"], [0x9B, 0x96, 0x97])
@@ -297,8 +297,9 @@ func play_ui(role: String) -> void:
 	play_sound(key.hex_to_int())
 func _footstep(sound_id: int = 0x91) -> void:
 	_effect(footsteps, "footstep_alternate" if sound_id == 0x90 else "footstep")
-func _fire(_projectile: Node3D) -> void:
-	_effect(shots, "buster")
+func _fire(projectile: Node3D, player: Node) -> void:
+	if player.hazards.jammed(): play_at(0xF4, projectile.global_position)
+	else: _effect(shots, "buster")
 func play_at(sound_id: int, point: Vector3) -> void:
 	_voice_request(sound_id, point, 2)
 func _voice_request(sound_id: int, point: Vector3, mode: int, looped := false) -> void:

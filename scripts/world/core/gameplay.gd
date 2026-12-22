@@ -964,7 +964,19 @@ func _physics_process(_delta: float) -> void:
 		if OS.is_debug_build(): push_warning("Player fell outside level collision in %s:%d at %s; restoring %s" % [manifest_path.get_base_dir().get_file(), int(areas[area_picker.selected]["index"]), player.global_position, spawn_position])
 		player.reset_at(spawn_position)
 	player.gravity_modifier = preload("res://scripts/world/core/native_gravity.gd").modifier(manifest_path.get_base_dir().get_file(), native_context)
+	_update_floor_hazard()
 	_update_enemy_warning()
+var hazard_boxes: Array = []
+var hazard_room := ""
+## The floor hazard under the player: contact boxes of kind 0x1100 (GAME 0x800B8588), strict in height, type in the low mask bits.
+func _update_floor_hazard() -> void:
+	var area := int(areas[area_picker.selected]["index"]); var room := "%s:%d" % [manifest_path, area]
+	if room != hazard_room: hazard_room = room; hazard_boxes = preload("res://scripts/world/core/native_floor.gd").active_boxes(native_floor_collision, area, native_context).filter(func(box: Dictionary) -> bool: return int(box["kind"]) >> 8 == 0x11)
+	player.hazards.contact = -1
+	if hazard_boxes.is_empty(): return
+	var raw := _room_local_position() * Vector3(-256.0, -256.0, 256.0)
+	for box: Dictionary in hazard_boxes:
+		if raw.x >= float(box["x"][0]) and raw.x <= float(box["x"][1]) and raw.z >= float(box["z"][0]) and raw.z <= float(box["z"][1]) and raw.y > float(box["y"][0]) and raw.y < float(box["y"][1]): player.hazards.contact = int(box["mask"]) & 3; return
 func _player_died() -> void:
 	if is_instance_valid(audio) and audio.music != null: create_tween().tween_property(audio.music, "volume_linear", 0.0, 90.0 / 25.0)
 	await transition_overlay.request(0x14)

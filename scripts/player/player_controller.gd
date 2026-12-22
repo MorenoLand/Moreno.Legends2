@@ -87,6 +87,10 @@ var buster_key := ""
 var buster_levels := [0, 0, 0, 0]
 var buster_shots: Array[Node3D] = []
 var underwater := false
+var hazards: RefCounted = preload("res://scripts/player/player_hazards.gd").new()
+var sink_shift := 0.0
+var hazard_visual: Node3D
+var body_tint := Vector3.ONE
 var outfit_override := false
 var outfit_key := ""
 var native_clips: Dictionary = {}
@@ -325,6 +329,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	soft_ground_ticks = maxi(0, soft_ground_ticks - 1); ice_slip_ticks = maxi(0, ice_slip_ticks - 1)
 	if skate_sub >= 0 and (not scripted_walk.is_empty() or not interaction_role.is_empty() or input_blocker.is_valid() and input_blocker.call() or not ledge_phase.is_empty() or holder != null or not roll_phase.is_empty()): _end_skate()
+	if scripted_walk.is_empty() and not (input_blocker.is_valid() and input_blocker.call()): hazards.player = self; hazards.advance(delta); _show_hazards()
 	if not scripted_walk.is_empty(): _update_scripted_walk(delta); return
 	if not interaction_role.is_empty(): return
 	if input_blocker.is_valid() and input_blocker.call(): velocity = Vector3.ZERO; return
@@ -366,7 +371,7 @@ func _physics_process(delta: float) -> void:
 		if skate_sub >= 0:
 			ice_sliding = false; var heading := skate_yaw + skate_offset; var skate_rate := -float(skate_speed) * 25.0 / 4096.0
 			velocity.x = -sin(heading) * skate_rate; velocity.z = -cos(heading) * skate_rate
-		elif ice_slip_ticks > 0 and jump_phase == JumpPhase.GROUNDED and not free_flight:
+		elif (ice_slip_ticks > 0 or underwater) and jump_phase == JumpPhase.GROUNDED and not free_flight:
 			var wish := Vector2(direction.x, direction.z)
 			if not ice_sliding: ice_sliding = true; ice_speed = Vector2(velocity.x, velocity.z).length(); ice_direction = Vector2(velocity.x, velocity.z).normalized() if ice_speed > 0.001 else Vector2(-sin(player_model.rotation.y), -cos(player_model.rotation.y))
 			if wish.length_squared() > 0.001: ice_direction = wish.normalized()
@@ -389,6 +394,8 @@ func _physics_process(delta: float) -> void:
 	else: _update_jump(delta, grounded, direction)
 	if grounded and not free_flight and not no_clip and velocity.y <= 0.0 and hurt_phase.is_empty(): _step_over_seam(Vector3(velocity.x, 0.0, velocity.z) * delta)
 	if grounded and not free_flight and not no_clip and jump_phase == JumpPhase.GROUNDED and velocity.y <= 0.0: velocity.y = _slope_velocity()
+	var rate: Vector2 = Vector2.ONE if free_flight or no_clip or hazards.player == null else hazards.move_rate()
+	velocity = Vector3(velocity.x * rate.x, velocity.y * (rate.x if grounded and jump_phase == JumpPhase.GROUNDED else rate.y), velocity.z * rate.x)
 	var before_slide := global_transform; var intended := Vector3(velocity.x, 0.0, velocity.z) * delta
 	move_and_slide()
 	if not free_flight and not no_clip and _try_grab_ledge(before_slide.origin, intended): _update_camera(delta); return
@@ -398,6 +405,7 @@ func _physics_process(delta: float) -> void:
 		var drift := global_position - before_slide.origin; drift.y = 0.0
 		if drift.length() > intended.length() + 0.08 and not test_move(before_slide, intended):
 			global_position = Vector3(before_slide.origin.x + intended.x, global_position.y, before_slide.origin.z + intended.z); velocity.x = intended.x / delta if delta > 0.0 else 0.0; velocity.z = intended.z / delta if delta > 0.0 else 0.0
+	velocity.x /= rate.x; velocity.z /= rate.x
 	if not free_flight and not no_clip and is_on_floor(): _leave_actor_top()
 	if not free_flight and is_on_floor() and hurt_phase.is_empty() and jump_phase in [JumpPhase.RISING, JumpPhase.RELEASED, JumpPhase.FALLING]:
 		jump_velocity = 0
@@ -679,7 +687,7 @@ func _set_jump_phase(phase: JumpPhase) -> void:
 	jump_phase = phase
 	jump_ticks = 0
 func _launch_jump() -> void:
-	jump_velocity = -800 * 3 / 4 if soft_ground_ticks > 0 else -800
+	jump_velocity = hazards.jump_speed(-800 * 3 / 4 if soft_ground_ticks > 0 else -800) if hazards.player != null else -800
 	_set_jump_phase(JumpPhase.RISING)
 	jumped.emit()
 func _update_jump(delta: float, grounded: bool, direction: Vector3) -> void:
@@ -716,7 +724,23 @@ func _update_jump(delta: float, grounded: bool, direction: Vector3) -> void:
 				if jump_ticks == (3 if jump_moving else 1): var ring := preload("res://scripts/player/ground_effect.gd").new() as Node3D; get_parent().add_child(ring); ring.global_position = global_position
 				if jump_ticks >= 3 and _jump_clip_ended(): _set_jump_phase(JumpPhase.GROUNDED)
 	velocity.y = -float(jump_velocity) * TICK_HZ / 4096.0
-func _fall_step() -> int: return 48 if gravity_modifier == 0 else 16 * ((3 * (16 + gravity_modifier)) >> 4)
+func _fall_step() -> int:
+	var base := 1 if underwater else 3
+	var step := 16 * (base if gravity_modifier == 0 else (base * (16 + gravity_modifier)) >> 4)
+	return mini(step, maxi(0x140 - jump_velocity, 0)) if underwater else step
+func _show_hazards() -> void:
+	if hazard_visual == null: hazard_visual = preload("res://scripts/player/hazard_visual.gd").new(); hazard_visual.name = "HazardVisual"; add_child(hazard_visual); hazard_visual.configure(self, hazards)
+	while hazard_visual.ticks < hazards.ticks: hazard_visual.tick()
+func body_skeleton() -> Skeleton3D: return upper_modifier.get_parent() as Skeleton3D if upper_modifier != null else null
+func set_body_tint(tint: Vector3) -> void:
+	body_tint = tint
+	for node in player_model.find_children("*", "MeshInstance3D", true, false):
+		for surface in range((node as MeshInstance3D).get_surface_override_material_count()):
+			var material := (node as MeshInstance3D).get_surface_override_material(surface) as ShaderMaterial
+			if material != null and material.shader == preload("res://shaders/native_model.gdshader"): material.set_shader_parameter("body_tint", tint)
+func set_sink(shift: float) -> void:
+	if is_equal_approx(shift, sink_shift) or player_model == null: return
+	player_model.position.y -= shift - sink_shift; sink_shift = shift
 func _release_jump() -> void:
 	if -jump_velocity > 576: jump_velocity += 576
 	else:
@@ -799,7 +823,7 @@ func _fire() -> void:
 	var projectile := projectile_scene.instantiate() as Node3D
 	get_parent().add_child(projectile)
 	projectile.damage = buster_damage()
-	projectile.lifetime = float(int(weapon_stats.data["underwater_range"]) if underwater else weapon_stats.value(weapon_stats.BUSTER, weapon_stats.RANGE, buster_levels[weapon_stats.RANGE])) / TICK_HZ
+	projectile.lifetime = float(int(weapon_stats.data["underwater_range"]) if hazards.jammed() else weapon_stats.value(weapon_stats.BUSTER, weapon_stats.RANGE, buster_levels[weapon_stats.RANGE])) / TICK_HZ
 	projectile.attack_level = buster_levels[weapon_stats.ATTACK]
 	projectile.launch(muzzle, heading)
 	buster_shots.append(projectile)
@@ -1130,10 +1154,10 @@ func _apply_native_materials() -> void:
 			if source == null: continue
 			var material := ShaderMaterial.new()
 			material.shader = preload("res://shaders/native_model.gdshader")
-			material.set_shader_parameter("albedo_texture", source.albedo_texture)
+			material.set_shader_parameter("albedo_texture", source.albedo_texture); material.set_shader_parameter("body_tint", body_tint)
 			mesh.set_surface_override_material(surface, material)
 func reset_at(point: Vector3) -> void:
-	cancel_scripted_walk(); _set_ledge_shift(0.0)
+	cancel_scripted_walk(); _set_ledge_shift(0.0); set_sink(0.0); hazards.clear()
 	if holder != null: end_hold(false)
 	_end_roll()
 	ledge_phase = ""; ledge_ticks = 0; ledge_accumulator = 0.0
@@ -1175,6 +1199,7 @@ func reset_at(point: Vector3) -> void:
 	_play_animation("idle")
 func take_hit(amount: int = 16, flags: int = 0, incoming: Vector3 = Vector3.ZERO) -> void:
 	if invulnerable or hurt_immunity > 0 or hurt_phase not in ["", "weak"] or not roll_phase.is_empty() or health < 0: return
+	hazards.player = self; hazards.hit(flags)
 	var multiplier := 4 - (worn("armor") >> 1)
 	amount = maxi((amount * multiplier) >> 2, 1)
 	hurt_damage += amount

@@ -305,6 +305,7 @@ func _adopt_start() -> void:
 # A stage handover reparents the host while its session is still loading; only a host that is going away joins its threads.
 func _exit_tree() -> void:
 	Props.original_area_change = false
+	if is_instance_valid(gameplay) and is_instance_valid(gameplay.player): gameplay.player.underwater = false
 	if is_instance_valid(race_clock): race_clock.queue_free()
 	Playback.end(self)
 	if is_queued_for_deletion():
@@ -594,9 +595,11 @@ func _tick(batch := 1) -> void:
 		if mode == FIELD_IDLE and start_mask == START_MASK:
 			machine.put16(Session.GAME_BLOCK, FIELD_RUNNING)
 	var camera := _view_camera()
+	machine.put8(PLAYER + 0xBE, 0)
 	await _frame([camera.fov, get_viewport().get_visible_rect().size] if camera != null else [], batch if start_ticks == 0 else 1)
 	if not is_inside_tree() or finished:
 		return
+	gameplay.player.underwater = machine.u8(PLAYER + 0xBE) != 0  # the stage routine writes the water byte every tick (ST36 0x800E74D0)
 	machine.put16(PAD_PRESSED, 0)
 	if stage == "ST54" and machine.u8(CLEAR_SAVE_STEP) == 4 and not busy:
 		await _clear_save(machine)

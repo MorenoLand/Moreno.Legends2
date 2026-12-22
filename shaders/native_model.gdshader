@@ -3,6 +3,7 @@ render_mode unshaded, cull_disabled;
 uniform sampler2D albedo_texture : source_color, filter_nearest, repeat_disable;
 uniform vec4 roof_texture_region = vec4(0.0);
 uniform vec3 light_rgb = vec3(128.0);
+uniform vec3 body_tint = vec3(1.0);
 uniform float color_scale = 255.0;
 uniform bool double_sided = true;
 uniform bool part_visible = true;
@@ -151,7 +152,7 @@ void fragment() {
 	if (!part_visible || (!double_sided && !FRONT_FACING)) { discard; }
 	vec2 sample_uv = roof_texture_region.z > 0.0 ? roof_texture_region.xy + fract(portal_world_position.xz) * roof_texture_region.zw : UV;
 	vec4 pixel = native_palette_enabled ? texture(native_palette_atlas, vec2(sample_uv.x, (clamp(sample_uv.y, 0.0, 1.0) + native_palette_layer) / float(native_palette_layers))) : texture(albedo_texture, sample_uv);
-	ALBEDO = pixel.rgb * native_vertex_rgb / 128.0;
+	ALBEDO = pixel.rgb * native_vertex_rgb / 128.0 * body_tint;
 	ALPHA = pixel.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 }
