@@ -36,6 +36,8 @@ const FIELD_RUNNING := 0x203
 const REQUEST := 0x80078D08
 const GAUGES := 0x800E0C2C
 const GAUGE_DEFENDED := 4
+const STATUE_RECORD := 0x8010202C  # ST3C 0x800F73BC: the gold statue object (class 0x50, type 0) stores its +0xBC record here
+const FIRST_PLACE := 0x8009C89C  # circuit ranking of the game block, first time of circuit (stage - 0x59) at 0x24 bytes each
 const DOOR_LATCH := 0x700  # set by a door contact (GAME 0x800B8508) and cleared by the stage's door scene (ST0F 0x800FC03C), which the port leaves by changing the stage
 ## How far below the hands a carried block starts (metres; negative: its base rests above the hands, over the head).
 const CARRY_DROP := -0.12
@@ -126,6 +128,10 @@ var ticking := false
 var closing: Array = []
 var hold_released := false
 var defended: Array = []
+var statue: Array = []
+var first_place := 0
+var difficulty := 0
+var player_held := false
 var requested_area := -1
 var grab_view: Node3D
 var built: Array = []
@@ -256,7 +262,8 @@ func _loaded(opened := true) -> void:
 	var number := ("0x" + stage.substr(2)).hex_to_int()
 	session.select_archive(number, area, pending_story, flags)
 	_drain_bridge()  # the chosen model archive has to be in place before the first views and gauges
-	session.begin(number, area, pending_story, flags)
+	difficulty = int(gameplay.native_context.get("native_save_byte16", 0))
+	session.begin(number, area, pending_story, flags, difficulty)
 	flags_shadow = session.read_flags()
 	_stop_on_fault()
 	last_story = pending_story
@@ -502,6 +509,8 @@ func _tick(batch := 1) -> void:
 			machine.put16(PLAYER + 0x16, arrival_point[1])
 			machine.put16(PLAYER + 0x1A, arrival_point[2])
 	machine.put8(PLAYER + 0x9F, machine.u8(PLAYER + 0x9F) | 0x80 if scene_mode or gameplay.player.is_on_floor() else machine.u8(PLAYER + 0x9F) & 0x7F)
+	# State 1 with the standing handler entered (GAME 0x800C9048); the control request 0x800CDD8C is refused until then
+	if not scene_mode and gameplay.player.is_on_floor() and machine.u32(PLAYER + 8) in [0, 1]: machine.put32(PLAYER + 8, 0x10001)
 	_sync_flags_in()
 	var allow_request := scene_mode or scene_grace > 0 or own_request
 	scene_grace = maxi(scene_grace - 1, 0)
@@ -550,6 +559,8 @@ func _tick(batch := 1) -> void:
 	_sync_placements()
 	barriers.sync(machine, level, area, gameplay.native_context)
 	_sync_defended(machine)
+	_sync_awards(machine)
+	player_held = not scene_mode and machine.u8(PLAYER + 8) == 3  # state 3 from the control request (GAME 0x800CDDF8) until 0x800CDE4C hands the player back
 	_drain_bridge()
 	_shake()
 	if camera != null:
@@ -941,6 +952,10 @@ func _forward_hits() -> void:
 	gameplay.player.take_hit(damage, (first | second) & 0xFFFFF000, gameplay.player.global_position - source)
 
 func _sync_flags_in() -> void:
+	var wanted := int(gameplay.native_context.get("native_save_byte16", 0))
+	if wanted != difficulty:
+		difficulty = wanted
+		session.set_difficulty(wanted)
 	for key: String in COUNTERS:
 		var value := int(gameplay.native_context.get(key, 0))
 		if value != int(counter_shadow.get(key, 0)):
@@ -969,6 +984,10 @@ func _set_runner_flag(id: int, value: bool) -> void:
 		flags_shadow[id >> 3] &= ~(1 << (id & 7))
 
 func _sync_flags_out() -> void:
+	var level_now: int = session.machine.u8(Session.DIFFICULTY_BYTE)
+	if level_now != difficulty:
+		difficulty = level_now
+		gameplay.native_context["native_save_byte16"] = level_now  # a passed license exam raises it (ST0B 0x800E79D0, ST1B 0x800E7684)
 	for key: String in COUNTERS:
 		var value: int = session.machine.u16(COUNTERS[key])
 		if value != int(counter_shadow.get(key, 0)):
@@ -1124,6 +1143,12 @@ func _sync_defended(machine: Machine) -> void:
 		var actor := machine.u32(gauge + 0x18)
 		defended = [machine.u8(actor + 4), machine.s16(actor + 0x70), machine.s16(actor + 0x72)]
 		return
+
+## What the achievements read from the original's memory: the gold statue's health and full health (ST3C) and the circuit's first place time (ST59, ST5A, ST5B).
+func _sync_awards(machine: Machine) -> void:
+	var record := machine.u32(STATUE_RECORD) if stage == "ST3C" else 0; var actor := record - 0xBC
+	statue = [machine.s16(actor + 0x70), machine.s16(actor + 0x72)] if record != 0 and machine.u8(actor + 4) == 0x50 and machine.u8(actor + 5) == 0 else []
+	first_place = machine.u32(FIRST_PLACE + (machine.u8(Session.STAGE_BYTE) - 0x59) * 0x24) if stage in ["ST59", "ST5A", "ST5B"] else 0
 
 func _drain_bridge() -> void:
 	var bridge = session.hle.bridge

@@ -43,7 +43,8 @@ const BODY_SLOTS := 64
 const BODY_BYTES := 12
 ## The disc read queue of the original: SLES 0x8001B2D8 appends a 16 byte command (type 1, file id at +2) and advances this pointer. The runner has no drive, so reads of the stage's sub-stage packs ("bank_loads" of the manifest) are served after each frame.
 const READ_QUEUE := 0x80078D64
-const NEW_GAME := [[0x8003D1EC, 1], [0x800B8A7C], [0x800390C4], [0x800160EC], [0x800AE328, 0], [0x800C0284, 0], [0x800C256C, 0], [0x800BB0F0, 0], [0x800D97B4, 1], [0x800C35B0, 0]]
+const NEW_GAME := [[0x8003D1EC, 1], [0x800B8A7C], [0x800390C4], [0x800160EC], [0x800AE328, 0], [0x800C0284, 0], [0x800C256C, 0], [0x800BB0F0, 0], [0x800C35B0, 0]]
+const DIFFICULTY_BYTE := 0x8009C7FE
 
 var machine: Machine
 var hle := Hle.new()
@@ -77,11 +78,12 @@ func open(stage_name: String, source := DIRECTORY) -> bool:
 
 
 ## Runs the new-game initialisers, then the original stage set-up (GAME 0x800BA374) and area set-up (GAME 0x800BA48C) for the given stage number and area.
-func begin(stage_number: int, area: int, story: int, flags := {}) -> void:
+func begin(stage_number: int, area: int, story: int, flags := {}, difficulty := 1) -> void:
 	select_archive(stage_number, area, story, flags)
 	machine.put8(0x1F80000D, 0)
 	for call in NEW_GAME:
 		machine.call_function(call[0], call[1] if call.size() > 1 else 0)
+	set_difficulty(difficulty)
 	for section: Dictionary in manifest.get("player", []):
 		machine.load_image(directory + str(section["file"]), int(section["address"]))
 	for index in 64:
@@ -100,6 +102,12 @@ func begin(stage_number: int, area: int, story: int, flags := {}) -> void:
 	machine.call_function(0x800BA48C, 0)
 	machine.put8(GAME_BLOCK, PLAYING)
 	read_seen = machine.u32(READ_QUEUE)
+
+
+## The difficulty of the game block and the hit point and damage tables GAME 0x800D97B4 picks for it.
+func set_difficulty(value: int) -> void:
+	machine.put8(DIFFICULTY_BYTE, value)
+	machine.call_function(0x800D97B4, value)
 
 
 ## The original's walk through a door to another area of the stage: GAME 0x800B7BB4 files request type 1 and the state at 0x800AF074 clears it, places the player and changes the area (0x800B0420), and runs the area set-up 0x800BA48C(1), which first frees every object not marked persistent (SLES 0x8003D658(0x1FFE, 0x80) and the pool sweep), then 0x800BF22C; request type 0xFF, the streaming hand-over, keeps every object.

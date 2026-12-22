@@ -138,7 +138,7 @@ func _ready() -> void:
 	dialogue_box.message_started.connect(_dialogue_started)
 	dialogue_box.advance_blocker = _voice_holds_page
 	dialogue_box.preparation_blocker = func() -> bool: return voice_loading
-	player.input_blocker = func() -> bool: return bool(dialogue_box.get("active")) and int(event_script.active_window_state.get("window", 0)) != 4
+	player.input_blocker = func() -> bool: return bool(dialogue_box.get("active")) and int(event_script.active_window_state.get("window", 0)) != 4 or is_instance_valid(get_node_or_null("RunnerHost")) and get_node("RunnerHost").player_held
 	player.camera_yaw_constraint = func(point: Vector3, yaw: float) -> float: return room_stream.doorway_camera_yaw(point, yaw, player.velocity) if streaming_rooms and is_instance_valid(room_stream) else yaw
 	event_script = Node.new(); event_script.name = "EventScript"; event_script.set_script(preload("res://scripts/world/core/event_script.gd")); add_child(event_script); event_script.configure(dialogue_box, "res://assets/dialogue/manifest.json", native_context); event_script.prepare_stage(stage)
 	event_script.native_context_changed.connect(_dialogue_context_changed)

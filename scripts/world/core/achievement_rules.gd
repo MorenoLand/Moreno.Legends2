@@ -49,8 +49,14 @@ const RULES: Array[Dictionary] = [
 	{"id": "83154", "messages": [["ST0A", 19]]},
 	{"id": "83156", "messages": [["ST05", 54], ["ST05", 55], ["ST05", 56], ["ST05", 57], ["ST05", 58], ["ST05", 59]]},
 ]
-# Boss challenges: a fight runs from the boss gauge binding to the boss death flag, or without a "flag" to the gauge actor's hit points going below zero ("defeat" is then awarded too). "armor" is the lowest forbidden body armour (default any), "shoes" a forbidden pair, "after" a flag the fight needs at its end, "group" a [class, count] whose actors must all fall. A key "STxx:class" picks the fight by the gauge actor's class where a stage has several. "minimal" = buster only, no armour, no healing; "damageless" = no damage. Both need license class S (game block +0x16: 0 C, 1 B, 2 A, 3 S, 4 SS).
+# Boss challenges: a fight runs from the boss gauge binding to the boss death flag, or without a "flag" to the gauge actor's hit points going below zero ("defeat" is then awarded too). "armor" is the lowest forbidden body armour (default any), "shoes" a forbidden pair, "after" a flag the fight needs at its end, "group" a [class, count] whose actors must all fall. A key "STxx:class" picks the fight by the gauge actor's class where a stage has several. "minimal" = buster only, no armour, no healing; "damageless" = no damage; "statue" = the gold statue (ST3C object class 0x50) never below full health and not lost. All need license class S (game block +0x16: 0 C, 1 B, 2 A, 3 S, 4 SS).
 const LICENSE_S := 3
+# Very Hard is the title menu's fourth difficulty, which starts the game block +0x16 at 4 (DEMO file 0xAC4..0xAE0).
+const VERY_HARD := 4
+# Set by the statue's own destroy path (ST3C 0x800F7590).
+const STATUE_LOST := 0x68
+# Circuit stages: the original first place time of the ranking (game block +0xB4, 0x24 bytes a circuit: 25.95, 31.24 and 32.12 s as tenths * 96 + hundredths); a faster finish replaces it (ST59 0x800E884C).
+const CIRCUITS := {"ST59": [24869, "83145"], "ST5A": [29956, "83146"], "ST5B": [30818, "83147"]}
 const FIGHTS := {
 	"ST0F": {"flag": 0x583, "minimal": "83062", "damageless": "83063"},
 	"ST1D": {"flag": 0x682, "minimal": "83065", "damageless": "83066"},
@@ -60,7 +66,7 @@ const FIGHTS := {
 	"ST12": {"flag": 0x5B3, "after": 0x5B1, "minimal": "83071", "damageless": "83072"},
 	"ST13": {"flag": 0x5B1, "after": 0x5B3, "minimal": "83071", "damageless": "83072"},
 	"ST17": {"defeat": "83076", "minimal": "83081", "damageless": "83082"},
-	"ST3C": {"flag": 0x6F, "minimal": "83093", "damageless": "83094"},
+	"ST3C": {"flag": 0x6F, "minimal": "83093", "damageless": "83094", "statue": "83095"},
 	"ST33": {"defeat": "83096", "minimal": "83097", "damageless": "83098"},
 	"ST2F": {"defeat": "83108", "minimal": "83109", "damageless": "83110", "shoes": 4},
 	"ST4B": {"defeat": "83111", "minimal": "83112", "damageless": "83113"},
@@ -158,10 +164,14 @@ func _check_run(run: Dictionary, rule: Dictionary) -> void:
 	if player.health < int(run["health"]) or player.infinite_life: run["damageless"] = false
 	if player.health > int(run["health"]) or player.infinite_life or player.worn("armor") >= int(rule.get("armor", 1)) or (rule.has("shoes") and player.worn("shoes") == int(rule["shoes"])) or not player.special_action.is_empty(): run["minimal"] = false
 	run["health"] = player.health
+	if not rule.has("statue"): return
+	var runner: Node = host.get_node_or_null("RunnerHost"); var statue: Array = runner.statue if runner != null else []
+	if not statue.is_empty(): run["statue"] = run.get("statue", true) and int(statue[0]) >= int(statue[1])
+	if _flag(STATUE_LOST): run["statue"] = false
 func _award_run(run: Dictionary, ids: Dictionary) -> void:
 	if int(host.native_context.get("native_save_byte16", 0)) < LICENSE_S: return
-	for challenge: String in ["minimal", "damageless"]:
-		if run[challenge] and ids.has(challenge): _award(str(ids[challenge]))
+	for challenge: String in ["minimal", "damageless", "statue"]:
+		if run.get(challenge, false) and ids.has(challenge): _award(str(ids[challenge]))
 func _targets(actor_class: int) -> Array: return get_tree().get_nodes_in_group("lock_targets").filter(func(actor: Node) -> bool: return actor.has_method("class_id") and actor.class_id() == actor_class and host.is_ancestor_of(actor))
 func _won(rule: Dictionary, fallen: Dictionary) -> bool:
 	if rule.has("flag"): return _flag(int(rule["flag"]))
@@ -177,7 +187,9 @@ func _won(rule: Dictionary, fallen: Dictionary) -> bool:
 	return is_instance_valid(boss) and int(boss.health) < 0
 # The final boss's stage requests the credits (ST5C 0x800F7670 -> ST57).
 func _stage_requested(route: Dictionary) -> void:
-	if _stage() == "ST5C" and str(route.get("destination_stage", "")) == "ST57": _award("83118")
+	if _stage() != "ST5C" or str(route.get("destination_stage", "")) != "ST57": return
+	_award("83118")
+	if int(host.native_context.get("native_save_byte16", 0)) == VERY_HARD: _award("83121")
 func _stage() -> String: return str(host.manifest_path.get_base_dir().get_file())
 func _flag(flag: int) -> bool:
 	var flags: Dictionary = host.native_context.get("event_flags", {})
@@ -192,6 +204,8 @@ func evaluate() -> void:
 		if rule.has("context"): met = met and int(host.native_context.get(rule["context"][0], -1)) == int(rule["context"][1])
 		if rule.has("health"): met = met and host.player.max_health >= int(rule["health"]) and int(host.native_context.get("native_canteen", [0, 0])[1]) >= int(rule["tanks"]) and int(host.native_context.get("native_bottle", [0, 0])[1]) >= int(rule["tanks"])
 		if met: _award(str(rule["id"]))
+	var runner: Node = host.get_node_or_null("RunnerHost")
+	if CIRCUITS.has(stage) and runner != null and runner.first_place > 0 and runner.first_place < int(CIRCUITS[stage][0]): _award(str(CIRCUITS[stage][1]))
 func _message_started(stage: String, index: int) -> void:
 	for rule: Dictionary in RULES:
 		for message: Array in rule.get("messages", []):
