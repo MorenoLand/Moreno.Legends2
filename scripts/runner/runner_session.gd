@@ -41,8 +41,9 @@ const EFFECT_SLOTS := 128
 const BODY_LIST := 0x80096950
 const BODY_SLOTS := 64
 const BODY_BYTES := 12
-## The disc read queue of the original: SLES 0x8001B2D8 appends a 16 byte command (type 1, file id at +2) and advances this pointer. The runner has no drive, so reads of the stage's sub-stage packs ("bank_loads" of the manifest) are served after each frame.
+## The disc command queue of the original: sixteen 16 byte commands (type 1 reads the file id at +2, type 3 seeks a stream) at the address SLES 0x8001790C stores in the write pointer. The runner has no drive, so each frame ends by serving the reads of the stage's sub-stage packs ("bank_loads" of the manifest) and emptying the queue as 0x8001B0A4 does; a looping stream (0x8001BF64) files a seek every frame.
 const READ_QUEUE := 0x80078D64
+const READ_COMMANDS := 0x8009EA48
 const NEW_GAME := [[0x8003D1EC, 1], [0x800B8A7C], [0x800390C4], [0x800160EC], [0x800AE328, 0], [0x800C0284, 0], [0x800C256C, 0], [0x800BB0F0, 0], [0x800C35B0, 0]]
 const DIFFICULTY_BYTE := 0x8009C7FE
 
@@ -53,7 +54,6 @@ var manifest := {}
 var frame_count := 0
 var directory := DIRECTORY
 var loaded_module := ""
-var read_seen := -1  # the queue starts at address 0 when the stage set-up has not placed a buffer, so 0 is a valid position
 var archive: Dictionary = {}
 
 
@@ -81,6 +81,7 @@ func open(stage_name: String, source := DIRECTORY) -> bool:
 func begin(stage_number: int, area: int, story: int, flags := {}, difficulty := 1) -> void:
 	select_archive(stage_number, area, story, flags)
 	machine.put8(0x1F80000D, 0)
+	machine.put32(READ_QUEUE, READ_COMMANDS)
 	machine.put8(DIFFICULTY_BYTE, difficulty)  # the player initialiser 0x800C35B0 picks the kit and license flags by it
 	for call in NEW_GAME:
 		machine.call_function(call[0], call[1] if call.size() > 1 else 0)
@@ -102,7 +103,7 @@ func begin(stage_number: int, area: int, story: int, flags := {}, difficulty := 
 	machine.call_function(0x800BA374)
 	machine.call_function(0x800BA48C, 0)
 	machine.put8(GAME_BLOCK, PLAYING)
-	read_seen = machine.u32(READ_QUEUE)
+	machine.put32(READ_QUEUE, READ_COMMANDS)
 
 
 ## The difficulty of the game block and the hit point and damage tables GAME 0x800D97B4 picks for it.
@@ -175,15 +176,13 @@ func frame() -> void:
 
 
 func _serve_reads() -> void:
-	var head := machine.u32(READ_QUEUE)
-	if read_seen < 0 or head < read_seen:
-		read_seen = head
 	var loads: Dictionary = manifest["stages"][stage].get("bank_loads", {})
-	while read_seen < head:
-		var entry: Dictionary = loads.get(str(machine.u16(read_seen + 2)), {})
-		if machine.u8(read_seen) == 1 and not entry.is_empty() and machine.load_image(directory + str(entry["file"]), int(entry["address"])):
+	for command in range(READ_COMMANDS, machine.u32(READ_QUEUE), 0x10):
+		var entry: Dictionary = loads.get(str(machine.u16(command + 2)), {})
+		if machine.u8(command) == 1 and not entry.is_empty() and machine.load_image(directory + str(entry["file"]), int(entry["address"])):
 			hle.bridge.log.append(["bank", entry])
-		read_seen += 0x10
+		machine.put8(command, 0)
+	machine.put32(READ_QUEUE, READ_COMMANDS)
 
 
 ## Rebuilds the camera matrix the frame's later code overwrote in the scratchpad, runs the effect record renderer (SLES 0x800390EC) on the records of the frame just played and returns its GPU packets.
@@ -417,7 +416,7 @@ func keyframe() -> Dictionary:
 	var bridge = hle.bridge
 	return {"pages": pages, "R": machine.R.duplicate(), "d": machine.gte.d.duplicate(), "c": machine.gte.c.duplicate(), "frame": hle.frame, "fades": hle.fades.duplicate(true), "rand": hle.rand_seed,
 		"bridge": [bridge.frame, bridge.windows.duplicate(true), bridge.transition_until, bridge.xa_active, bridge.camera_override.duplicate(), bridge.camera_last.duplicate()],
-		"frame_count": frame_count, "read_seen": read_seen, "archive": archive, "loaded_module": loaded_module}
+		"frame_count": frame_count, "archive": archive, "loaded_module": loaded_module}
 
 
 func restore(state: Dictionary) -> void:
@@ -461,6 +460,5 @@ func restore(state: Dictionary) -> void:
 	bridge.log.clear()
 	bridge.segments.clear()
 	frame_count = state["frame_count"]
-	read_seen = state["read_seen"]
 	archive = state["archive"]
 	loaded_module = state["loaded_module"]
