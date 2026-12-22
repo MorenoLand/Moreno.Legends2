@@ -69,14 +69,19 @@ static func run(host: Node3D, bypass_story: bool) -> bool:
 	var backdrop := ColorRect.new(); backdrop.color = Color.BLACK; backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); presentation.add_child(backdrop)
 	var map := TextureRect.new(); map.texture = load("res://assets/levels/ST01/world_map.png"); map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; map.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; var side: float = host.get_viewport().get_visible_rect().size.y; map.size = Vector2.ONE * side; map.position = Vector2((host.get_viewport().get_visible_rect().size.x - side) * 0.5, 0); presentation.add_child(map)
 	var factor := side / 240.0; var viewport_origin := Vector2((host.get_viewport().get_visible_rect().size.x - 320.0 * factor) * 0.5, 0); map.size = Vector2.ONE * 512.0 * factor
-	var view := SubViewport.new(); view.size = Vector2i(64, 64); view.transparent_bg = true; view.own_world_3d = true; view.render_target_update_mode = SubViewport.UPDATE_ALWAYS; presentation.add_child(view)
-	var ship := scene.instantiate() as Node3D; view.add_child(ship); preload("res://scripts/world/rendering/native_material.gd").apply(ship, 128.0)
-	var camera := Camera3D.new(); view.add_child(camera); camera.projection = Camera3D.PROJECTION_ORTHOGONAL; camera.size = 1.8; camera.position = Vector3(0, 2.5, 3.5); camera.look_at(Vector3.ZERO); camera.current = true
-	var icon := TextureRect.new(); icon.texture = view.get_texture(); icon.size = Vector2.ONE * 24.0 * factor; icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; presentation.add_child(icon)
-	var shadow := TextureRect.new(); shadow.texture = view.get_texture(); shadow.size = icon.size; shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; shadow.modulate = Color(0, 0, 0, 0.5); shadow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; presentation.add_child(shadow); presentation.move_child(shadow, icon.get_index())
+	var flight = preload("res://scripts/world/flutter/flutter_flight.gd").new(); var hull_scene := load("res://assets/levels/ST01/models/ST01_00800/model_001.glb") as PackedScene; var craft: Array[Dictionary] = []
+	for body: Array in [[scene, 32.0, 28.0], [hull_scene, 72.0, 56.0]]:
+		if body[0] == null: push_error("Cannot load world-map model"); continue
+		var view := SubViewport.new(); view.size = Vector2i(128, 128); view.transparent_bg = true; view.own_world_3d = true; view.render_target_update_mode = SubViewport.UPDATE_ALWAYS; presentation.add_child(view)
+		var pivot := Node3D.new(); view.add_child(pivot); var model := (body[0] as PackedScene).instantiate() as Node3D; pivot.add_child(model); preload("res://scripts/world/rendering/native_material.gd").apply(model, 128.0)
+		var camera := Camera3D.new(); view.add_child(camera); camera.projection = Camera3D.PROJECTION_ORTHOGONAL; camera.size = 2.4; camera.look_at_from_position(Vector3(0, 4, 0), Vector3.ZERO, Vector3.BACK); camera.current = true
+		var images: Array[TextureRect] = []
+		for raw_scale: float in [body[2], body[1]]:
+			var image := TextureRect.new(); image.texture = view.get_texture(); image.size = Vector2.ONE * 2.4 * raw_scale * 0.5 * 15.0 / 14.0 * factor; image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; image.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; image.mouse_filter = Control.MOUSE_FILTER_IGNORE; presentation.add_child(image); images.append(image)
+		images[0].modulate = Color(0, 0, 0, 0.5); craft.append({"pivot": pivot, "shadow": images[0], "body": images[1]})
 	var pin_texture := load("res://assets/levels/ST01/location_pins.png") as Texture2D; var pins: Array[TextureRect] = []; var pin_shadows: Array[TextureRect] = []
 	for record: Dictionary in destinations:
-		var row := 0.0 if pins.size() == target else 40.0; var pin := TextureRect.new(); var atlas := AtlasTexture.new(); atlas.atlas = pin_texture; atlas.region = Rect2(0, row, 16, 24); pin.texture = atlas; pin.size = Vector2(16, 24) * factor; pin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; pin.mouse_filter = Control.MOUSE_FILTER_IGNORE; pin.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; pin.visible = pins.size() != 2 or bypass_story; presentation.add_child(pin); pins.append(pin)
+		var row := 0.0 if pins.size() == target else 40.0; var pin := TextureRect.new(); var atlas := AtlasTexture.new(); atlas.atlas = pin_texture; atlas.region = Rect2(0, row, 16, 24); pin.texture = atlas; pin.size = Vector2(16, 24) * factor; pin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; pin.mouse_filter = Control.MOUSE_FILTER_IGNORE; pin.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; pin.visible = pins.size() != 2; presentation.add_child(pin); presentation.move_child(pin, craft[0]["shadow"].get_index()); pins.append(pin)
 		var pin_shadow := TextureRect.new(); var shadow_atlas := AtlasTexture.new(); shadow_atlas.atlas = pin_texture; shadow_atlas.region = Rect2(0, row + 24.0, 16, 16); pin_shadow.texture = shadow_atlas; pin_shadow.size = Vector2(16, 16) * factor; pin_shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; pin_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE; pin_shadow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; pin_shadow.visible = pin.visible; presentation.add_child(pin_shadow); presentation.move_child(pin_shadow, pin.get_index()); pin_shadows.append(pin_shadow)
 	var heading: Control = load("res://scripts/world/flutter/flutter_travel.gd").new(); heading.set("heading_only", true); heading.set("heading_layout", JSON.parse_string(FileAccess.get_file_as_string("res://assets/menu/manifest.json"))["load_game_layout"]); heading.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); heading.mouse_filter = Control.MOUSE_FILTER_IGNORE; presentation.add_child(heading)
 	host.event_script.prepare_stage("ST01"); var saved_story: Variant = host.native_context.get("native_save_byte14", 0); host.native_context["native_save_byte14"] = scenario; var footer: Dictionary = host.event_script._resolve_program("ST01", 32); host.native_context["native_save_byte14"] = saved_story; heading.set("footer_text", "\n".join(footer.get("pages", [])) if bool(footer.get("supported", false)) and not (bypass_story and scenario == 0) else ""); heading.queue_redraw()
@@ -87,37 +92,43 @@ static func run(host: Node3D, bypass_story: bool) -> bool:
 		for records: Array in data["scenarios"].values():
 			for record: Dictionary in records:
 				if str(record["stage"]) == str(host.parked_location.get("stage", "ST08")): point = Vector2(float(record["map_position"][0]), float(record["map_position"][1])); break
-	var rate := float(data["tick_rate"]); var launch := int(data["launch_ticks"]); var landing := int(data["landing_ticks"])
-	map.position = viewport_origin + Vector2(-96.0 - point.x, point.y - 136.0) * factor
-	var timeline = presentation; timeline.tick_rate = rate; timeline.cursor = 0; Playback.begin(presentation)
-	while timeline.cursor < launch:
-		var tick: int = timeline.cursor
-		ship.position.y = float(tick + 1) / 256.0; icon.position = viewport_origin + Vector2(160, 120) * factor - icon.size * 0.5; shadow.position = icon.position + Vector2(-float(tick + 1) * 0.5, tick + 1) * factor
-		if await timeline.pace(): timeline.cursor = tick + 1
-	Playback.end(presentation)
+	var rate := float(data["tick_rate"]); var landing := int(data["landing_ticks"])
+	var berth := -1
+	for index in destinations.size():
+		if Vector2(float(destinations[index]["map_position"][0]), float(destinations[index]["map_position"][1])) == point: berth = index
+	flight.setup(Vector2i(point), int(destinations[berth]["map_yaw_raw"]) if berth >= 0 else 0, berth == 2 or berth == 1 and listing == 1, listing != 1 or bypass_story)
+	var timeline = presentation; timeline.tick_rate = rate; var elapsed := 0; var idle := 30
+	var place := func(item: Dictionary, spot: Vector2, height: float, attitude: Basis) -> void:
+		var base: Vector2 = viewport_origin + flight.screen(spot) * factor; item["pivot"].basis = attitude; item["shadow"].position = base - item["shadow"].size * 0.5; item["body"].position = base - Vector2(0, height * 15.0 / 14.0 * factor) - item["body"].size * 0.5
+	var show_flight := func() -> void:
+		map.position = viewport_origin + Vector2(-96.0 - flight.view.x, flight.view.y - 136.0) * factor; place.call(craft[0], Vector2(flight.point), float(flight.climb), flight.attitude()); craft[-1]["body"].visible = craft.size() == 1 or flight.hull; craft[-1]["shadow"].visible = craft[-1]["body"].visible
+		if flight.hull and craft.size() > 1: place.call(craft[1], Vector2(flight.HULL), 24.0, flight.orientation(0, 3072, 640))
+		var frame := float((flight.ticks / 2) % 6) * 16.0
+		for index in destinations.size():
+			var record: Dictionary = destinations[index]; pins[index].position = (map.position + Vector2(256.0 + float(record["map_position"][0]), 256.0 - float(record["map_position"][1])) * factor - Vector2(8, 24) * factor).round(); pin_shadows[index].position = pins[index].position + (Vector2(0, 24) * factor).round(); (pins[index].texture as AtlasTexture).region.position.x = frame; (pin_shadows[index].texture as AtlasTexture).region.position.x = frame
+	var footer_page := str(heading.get("footer_text"))
 	while destination.is_empty():
 		if bool(presentation.get("cancel_requested")): presentation.queue_free(); return false
-		var direction := Input.get_vector("ui_left", "ui_right", "ui_down", "ui_up") + Vector2(Input.get_axis("strafe_left", "strafe_right"), Input.get_axis("move_back", "move_forward")); var step := direction.limit_length(1.0) * 4.0; point = (point + step).clamp(Vector2(-208, -200), Vector2(208, 184))
-		if not step.is_zero_approx():
-			var yaw := atan2(-step.x, step.y); var difference := wrapf(yaw - ship.rotation.y, -PI, PI); ship.rotation.y += clampf(difference * 0.5, -TAU * 192.0 / 4096.0, TAU * 192.0 / 4096.0)
-		map.position = viewport_origin + Vector2(-96.0 - point.x, point.y - 136.0) * factor; icon.position = viewport_origin + Vector2(160, 120) * factor - icon.size * 0.5; var nearest: Dictionary = {}
-		shadow.position = icon.position + Vector2(-10, 20) * factor
-		for index in destinations.size():
-			var record: Dictionary = destinations[index]; pins[index].position = (map.position + Vector2(256.0 + float(record["map_position"][0]), 256.0 - float(record["map_position"][1])) * factor - Vector2(8, 24) * factor).round(); pin_shadows[index].position = pins[index].position + (Vector2(0, 24) * factor).round(); var frame := float((int(Time.get_ticks_msec() * rate / 1000.0) / 2) % 6) * 16.0; (pins[index].texture as AtlasTexture).region.position.x = frame; (pin_shadows[index].texture as AtlasTexture).region.position.x = frame
-		for record: Dictionary in destinations:
-			var wide := destinations.find(record) == 2
-			if absf(point.x - float(record["map_position"][0])) < (52.0 if wide else 17.0) and absf(point.y - float(record["map_position"][1])) < (28.0 if wide else 13.0): nearest = record; break
+		var move: Vector2i = flight.stick(Input.get_vector("ui_left", "ui_right", "ui_down", "ui_up") + Vector2(Input.get_axis("strafe_left", "strafe_right"), Input.get_axis("move_back", "move_forward")), Input.is_action_pressed("fire"))
+		flight.step(move); elapsed += 1
+		if move != Vector2i.ZERO: idle = 0
+		var help := elapsed <= 30
+		if elapsed == 31: idle = 30
+		elif elapsed > 31: help = idle >= 30; idle = mini(idle + 1, 30)
+		heading.set("footer_text", footer_page if help or elapsed == 31 else "")
+		show_flight.call(); var slot: int = flight.selected(destinations); var nearest: Dictionary = destinations[slot] if slot >= 0 else {}
 		heading.set("location_name", ("Calinca   Yosyonke City" if str(nearest["stage"]) == "ST08" else str(nearest["name"])) if not nearest.is_empty() else ""); heading.queue_redraw()
 		if bool(presentation.get("accept_requested")):
 			presentation.set("accept_requested", false)
-			if not nearest.is_empty(): destination = nearest; host.audio.play_ui("menu_confirm")
+			if not nearest.is_empty() and elapsed > 30: destination = nearest; host.audio.play_ui("menu_confirm")
 		await host.get_tree().create_timer(1.0 / rate, false).timeout
+	heading.set("footer_text", ""); heading.queue_redraw()
 	if not await AssetStore.ensure_stage(str(destination["stage"])): presentation.queue_free(); return false
 	var redirect: Dictionary = {} if bypass_story else _arrive(host, data, destinations.find(destination), listing)
+	if not redirect.is_empty() or destinations.find(destination) == 2: landing = 0
 	timeline.cursor = 0; Playback.begin(presentation)
 	while timeline.cursor < landing:
-		var tick: int = timeline.cursor
-		ship.position.y = float(landing - tick - 1) / 256.0; shadow.position = icon.position + Vector2(-float(landing - tick - 1) * 0.5, landing - tick - 1) * factor
+		var tick: int = timeline.cursor; flight.climb = landing - tick - 1; show_flight.call()
 		if await timeline.pace(): timeline.cursor = tick + 1
 	Playback.end(presentation)
 	host.get_node("HUD").move_child(host.transition_overlay, -1)
