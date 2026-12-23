@@ -3,7 +3,11 @@ const SIMPLE_RAMP_ORIENTATION := {0x04: 0, 0x05: 1, 0x06: 2, 0x07: 3, 0x10: 0, 0
 const DIAGONAL_ORIENTATION := {0x14: 4, 0x16: 2, 0x17: 3, 0x15: 5, 0x23: 2, 0x24: 2, 0x33: 3, 0x34: 3, 0x43: 4, 0x44: 4, 0x53: 5, 0x54: 5}
 const BOX_KINDS := [0, 2, 3, 0x1C]
 const WALL_KIND := 0x1B
-## Record boxes that make nothing solid in the mesh: the 0x1C volume and kinds 0x27, 0x37, 0x47, 0x57 (GAME 0x800B4BFC: a tile-sized XZ bound test on the previous position that returns 0x41 inside and 0x43 outside, never a surface).
+## Triangular wall columns (GAME 0x800B4BFC after the overlap test 0x800DBA9C[kind >> 4]): the cut corners of rooms and doorways.
+const WALL_PRISMS := [0x27, 0x37, 0x47, 0x57]
+## Solid like kind 0 (GAME 0x800B3D24): the walls around a doorway. A placement that keeps its mesh floor gets them as boxes, because its mesh loses the faces outside the surface records.
+const VOLUME_KIND := 0x1C
+## Record boxes that keep no mesh faces: the 0x1C volume and the wall columns get shapes of their own.
 const LIMIT_SKIP := [0x1C, 0x27, 0x37, 0x47, 0x57]
 const LIMIT_MARGIN := 0.1
 const DOOR_MARGIN := 0.1
@@ -38,13 +42,14 @@ static func apply(level: Node3D, source: Dictionary, area: int, native_context: 
 		if int(record["kind"]) >> 8 == 4: elevators[placement] = true
 		if int(record["kind"]) < 0x100 and (int(record["mask"]) & 1) != 0: groups[placement].append(record)
 	for placement: int in groups:
-		var records: Array = groups[placement]; var ramp := false; var unported := false
+		var records: Array = groups[placement]; var ramp := false; var unported := false; var kept := false
 		for record: Dictionary in records:
 			var kind := int(record["kind"]); ramp = ramp or (SIMPLE_RAMP_ORIENTATION.has(kind) and kind not in [0x04, 0x05, 0x06, 0x07]) or DIAGONAL_ORIENTATION.has(kind)
 			if kind not in BOX_KINDS and kind not in TRIANGULAR_PRISM and not SIMPLE_RAMP_ORIENTATION.has(kind) and not DIAGONAL_ORIENTATION.has(kind): unported = true
 		if not elevators.has(placement) and not ramp and not automatic.has(placement) and (unported or records.is_empty()):
 			if unported and not records.is_empty(): _limit_mesh_collision(level, placement, records)
-			continue
+			records = records.filter(func(record: Dictionary) -> bool: return int(record["kind"]) == VOLUME_KIND); kept = true
+			if records.is_empty(): continue
 		var meshes := level.find_children("placement_%03d_model_*" % placement, "MeshInstance3D", true, false)
 		if meshes.is_empty(): continue
 		var body := StaticBody3D.new(); body.name = "NativePlacementFloor_%03d" % placement; body.collision_layer = 1; body.collision_mask = 0; body.set_meta("native_ledge_floor", true)
@@ -58,9 +63,7 @@ static func apply(level: Node3D, source: Dictionary, area: int, native_context: 
 				if box.size.x <= 0.0 or box.size.y <= 0.0 or box.size.z <= 0.0: continue
 				shape.shape = box; shape.position = Vector3(-float(x[0]) - float(x[1]), -float(y[0]) - float(y[1]), float(z[0]) + float(z[1])) / 512.0; shape.set_meta("native_volume", kind == 0x1C)
 			elif kind in TRIANGULAR_PRISM:
-				var footprint := _footprint(kind, x, z); var points := PackedVector3Array()
-				for corner: Vector2 in footprint: points.append(_point(corner.x, float(y[0]), corner.y)); points.append(_point(corner.x, float(y[1]), corner.y))
-				var prism := ConvexPolygonShape3D.new(); prism.points = points; shape.shape = prism
+				shape.shape = _prism(kind, x, y, z)
 			elif SIMPLE_RAMP_ORIENTATION.has(kind):
 				var orientation := int(SIMPLE_RAMP_ORIENTATION[kind]); var footprint := _footprint(kind, x, z); var points := PackedVector3Array(); var flat_top := kind in [0x04, 0x05, 0x06, 0x07]
 				for corner: Vector2 in footprint:
@@ -75,7 +78,8 @@ static func apply(level: Node3D, source: Dictionary, area: int, native_context: 
 				var wedge := ConvexPolygonShape3D.new(); wedge.points = points; shape.shape = wedge
 			shape.set_meta("native_floor_record", record); body.add_child(shape)
 		if body.get_child_count() > 0:
-			if not unported and not elevators.has(placement):
+			if kept: pass
+			elif not unported and not elevators.has(placement):
 				if _near_door(level, meshes): _limit_mesh_collision(level, placement, [])
 				else:
 					for mesh: MeshInstance3D in meshes:
@@ -85,7 +89,7 @@ static func apply(level: Node3D, source: Dictionary, area: int, native_context: 
 			level.add_child(body); count += 1
 		else: body.free()
 	var walls: Array = source.get(str(area), {}).get("walls", [])
-	var wall_boxes: Array = active_boxes(source, area, native_context).filter(func(record: Dictionary) -> bool: return int(record["kind"]) == WALL_KIND and (int(record["mask"]) & 1) != 0)
+	var wall_boxes: Array = active_boxes(source, area, native_context).filter(func(record: Dictionary) -> bool: return (int(record["kind"]) == WALL_KIND or int(record["kind"]) in WALL_PRISMS) and (int(record["mask"]) & 1) != 0)
 	if not walls.is_empty() or not wall_boxes.is_empty():
 		var wall_body := StaticBody3D.new(); wall_body.name = "NativeWallCells"; wall_body.collision_layer = 0; wall_body.collision_mask = 0; wall_body.set_script(preload("res://scripts/world/core/native_wall_cells.gd"))
 		for rect: Array in walls:
@@ -93,6 +97,7 @@ static func apply(level: Node3D, source: Dictionary, area: int, native_context: 
 		for record: Dictionary in wall_boxes:
 			var x: Array = record["x"]; var y: Array = record["y"]; var z: Array = record["z"]; var shape := CollisionShape3D.new(); var box := BoxShape3D.new(); box.size = Vector3(float(x[1]) - float(x[0]), float(y[1]) - float(y[0]), float(z[1]) - float(z[0])) / 256.0
 			if box.size.x <= 0.0 or box.size.y <= 0.0 or box.size.z <= 0.0: continue
+			if int(record["kind"]) in WALL_PRISMS: shape.shape = _prism(int(record["kind"]), x, y, z); wall_body.add_child(shape); continue
 			shape.shape = box; shape.position = Vector3(-float(x[0]) - float(x[1]), -float(y[0]) - float(y[1]), float(z[0]) + float(z[1])) / 512.0; wall_body.add_child(shape)
 		level.add_child(wall_body)
 	return count
@@ -147,6 +152,20 @@ static func _unlimit_mesh_collision(mesh: Node) -> void:
 			for item in child.get_children():
 				if item is CollisionShape3D and originals.has(item.shape): item.shape = originals[item.shape]
 	mesh.remove_meta("native_collision_limit")
+## The map's collapsed quads leave zero-area triangles; the capsule's depenetration against one cancels its motion, so collision shapes are built without them.
+static func solid_faces(faces: PackedVector3Array) -> PackedVector3Array:
+	var kept := PackedVector3Array()
+	for index in range(0, faces.size() - 2, 3):
+		if (faces[index + 1] - faces[index]).cross(faces[index + 2] - faces[index]).length_squared() > 1e-12: kept.append(faces[index]); kept.append(faces[index + 1]); kept.append(faces[index + 2])
+	return kept
+## A ladder or post is no wall for the camera of a player standing against it.
+static func slender(mesh: Mesh) -> bool:
+	var extent := mesh.get_aabb().size
+	return maxf(extent.x, extent.z) <= 0.5 and extent.y >= 1.5
+static func trimesh(mesh: Mesh) -> ConcavePolygonShape3D:
+	var faces := solid_faces(mesh.get_faces())
+	if faces.is_empty(): return null
+	var shape := ConcavePolygonShape3D.new(); shape.set_faces(faces); return shape
 ## The player collision shape of a mesh node limited to its placement's records (see _limit_mesh_collision); null when no face lies inside one. Other shapes pass through.
 static func filter_shape(mesh: Node, shape: Shape3D) -> Shape3D:
 	if not mesh.has_meta("native_collision_limit"): return shape
@@ -178,6 +197,10 @@ static func _footprint(kind: int, x: Array, z: Array) -> Array[Vector2]:
 		5: corners = [Vector2(x0, z0), Vector2(x0, z1), Vector2(x1, z1)]
 		_: corners = [Vector2(x0, z0), Vector2(x1, z0), Vector2(x0, z1), Vector2(x1, z1)]
 	return corners
+static func _prism(kind: int, x: Array, y: Array, z: Array) -> ConvexPolygonShape3D:
+	var points := PackedVector3Array(); var prism := ConvexPolygonShape3D.new()
+	for corner: Vector2 in _footprint(kind, x, z): points.append(_point(corner.x, float(y[0]), corner.y)); points.append(_point(corner.x, float(y[1]), corner.y))
+	prism.points = points; return prism
 static func _axis_height(orientation: int, x_value: float, z_value: float, x: Array, y: Array, z: Array) -> float:
 	var start := float(y[0]); var span := float(y[1]) - start; var progress := 0.0
 	if orientation < 2:

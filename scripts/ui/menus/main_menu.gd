@@ -19,10 +19,20 @@ var save_feedback: Label
 var session_loading := false
 var circle: Control
 var handover: Dictionary = {}
+## Game block +0x1C (0x8009C804): the highest difficulty a finished game reached; it decides the title's difficulty rows.
+var clear_difficulty := 0
+## The original runs without interlace (SLES 0x80063C8C, 0x800619FC): 314 lines of 3406 cycles of the 53.2224 MHz PAL video clock are 49.76 pictures a second, two of them one tick. Every clock of the port counts 25 ticks a second of game time; sound plays in real time.
+const PAL_CLOCK := 53222400.0 / (3406.0 * 314.0) / 50.0
+## New-game flags of the player initialiser per difficulty (GAME 0x800C36DC..0x800C3774): the license, the Easy accessory pack and 0x225.
+const DIFFICULTY_FLAGS := {0: [0x3D8, 0x3B3], 1: [0x3D7], 3: [0x3D5, 0x225], 4: [0x3D4]}
 signal handover_committed
 var data_save_menu_active := false
+## The save the ending offers: the game as it was at ST4C's door to the boss room (area 3, 0x800E76B0 copies it to 0x8010FC00).
+var clear_snapshot := {}
+var clear_saving := false
 var opening: Control
 var opening_loading := false
+var quitting := false
 var locations: Array = []
 var menu_transitioning := false
 var achievements := ConfigFile.new()
@@ -39,7 +49,10 @@ var flutter_fly_anytime := false
 var error_dialogue: Control
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	Engine.time_scale = PAL_CLOCK
+	get_tree().auto_accept_quit = false
 	session_loading = true
+	preload("res://scripts/runner/mips_machine.gd").warm("res://assets/runner/engine.gd")
 	var menu_keys := {"ui_up": KEY_W, "ui_down": KEY_S, "ui_left": KEY_A, "ui_right": KEY_D}
 	for action in menu_keys:
 		var key := InputEventKey.new()
@@ -122,6 +135,8 @@ func _ready() -> void:
 	title.selected.connect(_title_selected)
 	title.moved.connect(func(): audio.play_ui("menu_move"))
 	title.opened.connect(func(): audio.play_sound(0x81))
+	title.cancelled.connect(func(): audio.play_ui("menu_cancel"))
+	title.difficulty_selected.connect(_difficulty_selected)
 	title.press_started.connect(func(): audio.play_music("title_music"))
 	title.engine_scene_requested.connect(_play_opening)
 	status = Label.new()
@@ -154,7 +169,7 @@ func _ready() -> void:
 	_button(pause_page, "Main Menu", _confirm_main_menu)
 	_button(pause_page, "Quit to Desktop", func(): _show("quit_confirm"))
 	var confirmation := preload("res://scripts/ui/menus/confirmation_menu.gd").new(); overlay.add_child(confirmation); confirmation.configure("Return to Title Screen?"); confirmation.confirmed.connect(func(): audio.play_ui("menu_confirm"); _main_menu()); confirmation.cancelled.connect(func(): audio.play_ui("menu_cancel"); _show("pause")); confirmation.moved.connect(func(): audio.play_ui("menu_move")); pages["title_confirm"] = confirmation
-	var quit_confirmation := preload("res://scripts/ui/menus/confirmation_menu.gd").new(); overlay.add_child(quit_confirmation); quit_confirmation.configure("Quit to Desktop?"); quit_confirmation.confirmed.connect(func(): audio.play_ui("menu_confirm"); get_tree().quit()); quit_confirmation.cancelled.connect(func(): audio.play_ui("menu_cancel"); _show("pause")); quit_confirmation.moved.connect(func(): audio.play_ui("menu_move")); pages["quit_confirm"] = quit_confirmation
+	var quit_confirmation := preload("res://scripts/ui/menus/confirmation_menu.gd").new(); overlay.add_child(quit_confirmation); quit_confirmation.configure("Quit to Desktop?"); quit_confirmation.confirmed.connect(func(): audio.play_ui("menu_confirm"); quit_game()); quit_confirmation.cancelled.connect(func(): audio.play_ui("menu_cancel"); _show("pause")); quit_confirmation.moved.connect(func(): audio.play_ui("menu_move")); pages["quit_confirm"] = quit_confirmation
 	save_feedback = Label.new()
 	save_feedback.hide()
 	save_feedback.add_theme_font_size_override("font_size", 9)
@@ -162,6 +177,9 @@ func _ready() -> void:
 	save_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_page.add_child(save_feedback)
 	_apply_native_options()
+	## SLES 0x80013598: at boot the title takes the highest value of the saved games.
+	for entry: Dictionary in saves.entries():
+		if not entry["empty"]: clear_difficulty = maxi(clear_difficulty, int(saves.read(entry["id"]).get("state", {}).get("native_context", {}).get("native_save_word1C", 0)))
 	get_tree().node_added.connect(_screen_node_added)
 	for page: Control in pages.values(): page.hide()
 	_show("main")
@@ -281,14 +299,41 @@ func _circle_out() -> void:
 func _clear_circle() -> void:
 	if is_instance_valid(circle): circle.clear(); circle.queue_free()
 	circle = null
-func _new_game() -> void:
+func _clear_difficulty() -> int:
+	if is_instance_valid(gameplay): clear_difficulty = maxi(clear_difficulty, int(gameplay.native_context.get("native_save_word1C", 0)))
+	return clear_difficulty
+func _difficulty_selected(difficulty: int) -> void:
+	if session_loading or opening_loading: return
+	audio.play_ui("menu_confirm")
+	_new_game(difficulty)
+func _new_game(difficulty: int = 1) -> void:
 	await _circle_out()
-	await _start_session({}, "ST39", 0, {"native_save_byte14": 0, "native_save_byte16": 1, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}})
+	var flags := {}
+	for flag: int in DIFFICULTY_FLAGS[difficulty]: flags[flag] = true
+	await _start_session({}, "ST39", 0, {"native_save_byte14": 0, "native_save_byte16": difficulty, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": flags})
+	if difficulty != 0 or not is_instance_valid(gameplay): return
+	## Easy (GAME 0x800C36DC): 160 life and the accessory pack in the first Buster part slot (+0x1A8 = 0x1F, item 0x394 + 0x1F).
+	var player: Node = gameplay.player
+	player.inventory["buster_parts"]["947"] = 1; player.equipment["buster_parts"][0] = "947"
+	player.max_health = 160; player.health = 160
+	player.health_changed.emit(player.health, player.max_health); gameplay.game_hud.set_health(player.health, player.max_health, true)
 ## DEMO 0x800AD7F8 starts stage 0x4A with start mode 1 and difficulty 1; the player initialiser (GAME 0x800C37D8) hands out special weapon 6 (item flag 0x386) on top of the new-game kit.
 func _tutorial() -> void:
 	await _circle_out()
 	await _start_session({}, "ST4A", 0, {"native_save_byte14": 0, "native_save_byte16": 1, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}})
 	if is_instance_valid(gameplay): gameplay.player.inventory["special_weapons"]["6"] = 1
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST: quit_game()
+func _load_running() -> bool:
+	return not preload("res://scripts/runner/mips_machine.gd").warmed() or session_loading or opening_loading or handover.has("loading") or is_instance_valid(gameplay) and (gameplay.loading or is_instance_valid(gameplay.room_stream) and not gameplay.room_stream.loading_rooms.is_empty())
+## The engine crashes at exit when a suspended coroutine still holds a script, scene or transform, so a load in progress finishes first; the window is minimised and silent meanwhile, and a second request quits at once.
+func quit_game() -> void:
+	if quitting: get_tree().quit(); return
+	quitting = true
+	if _load_running():
+		get_window().mode = Window.MODE_MINIMIZED; AudioServer.set_bus_mute(0, true)
+		while _load_running(): await get_tree().process_frame
+	get_tree().quit()
 func _show_error(message: String) -> void:
 	status.hide()
 	if not is_instance_valid(error_dialogue):
@@ -302,7 +347,7 @@ func _threaded_scene(path: String) -> PackedScene:
 	if OS.has_feature("nothreads"): return load(path) as PackedScene
 	var status := ResourceLoader.load_threaded_get_status(path)
 	if status in [ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, ResourceLoader.THREAD_LOAD_FAILED]:
-		var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		var request_error := AssetStore.request_threaded(path, "PackedScene")
 		if request_error != OK and request_error != ERR_BUSY: return null
 		status = ResourceLoader.load_threaded_get_status(path)
 	while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
@@ -378,6 +423,7 @@ func _start_session(state: Dictionary, stage: String = "ST04", area: int = 0, co
 	candidate.parked_location = state.get("parked_location", parked_override).duplicate(true)
 	candidate.native_context = state.get("native_context", context if not context.is_empty() else {"native_save_byte14": 0, "native_save_byte16": 0, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}}).duplicate(true)
 	preload("res://scripts/world/core/native_region.gd").enter_stage(candidate.native_context, stage)
+	candidate.native_context["native_save_word1C"] = maxi(int(candidate.native_context.get("native_save_word1C", 0)), _clear_difficulty())
 	candidate.initial_player_state = state.get("player", {}).duplicate(true) if candidate.entry_route.is_empty() else {}
 	candidate.audio_preparing = true
 	candidate.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -428,6 +474,7 @@ func _activate_candidate(candidate: Node3D, previous: Node3D, state: Dictionary,
 	gameplay.stage_transition_requested.connect(_stage_transition)
 	gameplay.stage_preload_requested.connect(_prepare_handover)
 	gameplay.location_requested.connect(_load_location)
+	gameplay.room_changed.connect(_take_clear_snapshot)
 	gameplay.achievement_earned.connect(_unlock_achievement)
 	gameplay.game_over_requested.connect(_game_over)
 	gameplay.title_requested.connect(_main_menu)
@@ -445,11 +492,15 @@ func _activate_candidate(candidate: Node3D, previous: Node3D, state: Dictionary,
 	if is_instance_valid(opening): opening._finish(true)
 	if not committing: await _resume(not OS.has_feature("web"))
 	_clear_circle()
+	if not committing: await preload("res://scripts/runner/runner_host.gd").placed(gameplay)
+	var original_landing := false
 	if bool(state.get("entry_route", {}).get("flutter_landing", false)) and not committing:
-		if is_instance_valid(docked_hull) and not await preload("res://scripts/world/flutter/flutter_dock.gd").land(gameplay, docked_hull): push_error("Flutter landing sequence failed: " + gameplay.native_scenes.last_error)
-		gameplay.set_meta("native_landing_active", false)
+		original_landing = await preload("res://scripts/world/flutter/flutter_dock.gd").original(gameplay)
+		if not original_landing and is_instance_valid(docked_hull) and not await preload("res://scripts/world/flutter/flutter_dock.gd").land(gameplay, docked_hull): push_error("Flutter landing sequence failed: " + gameplay.native_scenes.last_error)
+		if not original_landing: gameplay.set_meta("native_landing_active", false)
 	await gameplay.transition_overlay.request(entry_fade_code)
-	gameplay.player.set_physics_process(true); session_loading = false
+	if not original_landing: gameplay.player.set_physics_process(true)
+	session_loading = false
 	gameplay.request_handover_preload()
 func _session_end(background: bool) -> void:
 	if background: handover = {}
@@ -473,7 +524,7 @@ func _transition_state(previous: Node3D, route: Dictionary) -> Dictionary:
 	state["entry_route"] = route.duplicate(true)
 	return state
 func _prepare_handover(route: Dictionary) -> void:
-	if session_loading or opening_loading or not is_instance_valid(gameplay) or not handover.is_empty(): return
+	if quitting or session_loading or opening_loading or not is_instance_valid(gameplay) or not handover.is_empty(): return
 	var state := _transition_state(gameplay, route)
 	if not state.is_empty(): await _start_session(state, "ST04", 0, {}, false, {}, {}, true)
 func _place_handover_camera(candidate: Node3D, shift: Dictionary) -> void:
@@ -531,6 +582,7 @@ func _game_over() -> void:
 func _load_location(stage: String, area: int) -> void:
 	var carried: Dictionary = gameplay.carry_state() if is_instance_valid(gameplay) else {}
 	var context: Dictionary = gameplay.native_context.duplicate(true) if is_instance_valid(gameplay) else {}
+	context["location_picked"] = true
 	var parked: Dictionary = gameplay.parked_location.duplicate(true) if is_instance_valid(gameplay) else {}
 	await _start_session({}, stage, area, context, false, parked, carried)
 func _stage_transition(route: Dictionary) -> void:
@@ -541,6 +593,21 @@ func _stage_transition(route: Dictionary) -> void:
 	if state.is_empty(): previous.cancel_stage_transition(); return
 	await _start_session(state)
 	if is_instance_valid(previous) and gameplay == previous: await previous.transition_overlay.request(int(route.get("native_entry_fade", 0xFF))); previous.cancel_stage_transition()
+## ST4C 0x800E76C8..0x800E76E0: the copy stands at raw (240, 0, -858) with yaw 0, in front of the door.
+func _take_clear_snapshot(stage: String, area: int) -> void:
+	if stage != "ST4C" or area != 4 or not is_instance_valid(gameplay): return
+	clear_snapshot = gameplay.save_state(true).duplicate(true)
+	if clear_snapshot.is_empty(): return
+	clear_snapshot["area"] = 3
+	clear_snapshot["player"]["position"] = [-240.0 / 256.0, 0.0, -858.0 / 256.0]; clear_snapshot["player"]["yaw"] = 0.0
+	clear_snapshot["player"]["camera_rotation"] = [clear_snapshot["player"]["camera_rotation"][0], 0.0, 0.0]
+## The ending's save (ST54 0x800F0704): the copy above with the cleared difficulty; without one (a game started past that door) there is nothing to save.
+func open_clear_save_menu() -> void:
+	if clear_snapshot.is_empty(): return
+	clear_snapshot["native_context"]["native_save_word1C"] = _clear_difficulty()
+	clear_saving = true
+	await open_data_save_menu("Save your cleared game data?")
+	clear_saving = false
 func _save_game() -> void:
 	if session_loading or not is_instance_valid(gameplay): return
 	save_menu.refresh(saves.entries(), true)
@@ -559,7 +626,7 @@ func _load_save(id: String) -> void:
 		if FileAccess.file_exists(saves.directory.path_join(id + ".json")) and not await save_menu.confirm_load(true): audio.play_ui("menu_cancel"); return
 		audio.play_ui("menu_confirm"); save_menu.show_loading(); session_loading = true
 		await RenderingServer.frame_post_draw
-		var saved_id: String = saves.write(gameplay.save_state(data_save_menu_active), id)
+		var saved_id: String = saves.write(clear_snapshot if clear_saving else gameplay.save_state(data_save_menu_active), id)
 		session_loading = false
 		if saved_id.is_empty():
 			save_menu.set_message(saves.error)
@@ -577,12 +644,16 @@ func _load_save(id: String) -> void:
 	if not await save_menu.confirm_load(): audio.play_ui("menu_cancel"); return
 	audio.play_ui("menu_confirm"); save_menu.show_loading()
 	await _start_session(data["state"], "ST04", 0, {}, true)
-func open_data_save_menu() -> bool:
+func open_data_save_menu(prompt := "") -> bool:
 	if session_loading or not is_instance_valid(gameplay): return false
 	data_save_menu_active = true; save_menu.refresh(saves.entries(), true)
+	if not prompt.is_empty(): save_menu.set_message(prompt)
 	if not saves.error.is_empty(): save_menu.set_message(saves.error)
+	var results: Array[bool] = []
+	data_save_menu_finished.connect(func(value: bool): results.append(value), CONNECT_ONE_SHOT)  # a choice made while the page still slides in counts
 	await _show("saves")
-	var saved: bool = await data_save_menu_finished
+	while results.is_empty(): await get_tree().process_frame
+	var saved: bool = results[0]
 	data_save_menu_active = false
 	if is_instance_valid(gameplay): await _resume()
 	return saved
@@ -628,6 +699,7 @@ func _confirm_main_menu() -> void:
 func _main_menu() -> void:
 	if is_instance_valid(opening): opening._finish(true)
 	if is_instance_valid(gameplay):
+		_clear_difficulty()
 		var previous := gameplay
 		remove_child(previous); previous.queue_free(); gameplay = null
 	get_tree().paused = true
@@ -637,7 +709,9 @@ func _title_selected(action: String) -> void:
 	if session_loading or opening_loading: return
 	audio.play_ui("menu_confirm")
 	match action:
-		"game_start": _new_game()
+		"game_start":
+			if _clear_difficulty() > 0: title.show_difficulty(clear_difficulty)
+			else: _new_game()
 		"continue": _show_saves()
 		"tutorial": _tutorial()
 		"options": _options("main")

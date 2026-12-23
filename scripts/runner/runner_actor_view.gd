@@ -4,6 +4,8 @@ extends CharacterBody3D
 const Machine := preload("res://scripts/runner/mips_machine.gd")
 const NativeMaterial := preload("res://scripts/world/rendering/native_material.gd")
 const HIT_WORD := 0x14C
+## The hit word of an object of the effect pool, which only takes hits while it registers itself as a body.
+const EFFECT_HIT_WORD := 0xBC
 const BOUNDS := 0x58
 ## Actors of the larger bosses keep their hit word in a separate record (pointer at +0x154, hit volumes at record +0x30) instead of +0x14C.
 const RECORD_POINTER := 0x154
@@ -24,10 +26,13 @@ const JOINT_MASK := 0xCC
 const JOINT_POOL := 0x8009C940
 const JOINT_STRIDE := 0xB0
 const JOINT_POSITION := 0x80
-## Effect objects draw the model whose header is at +0x94 (GAME 0x80025540): the matrix is RotMatrix (SLES 0x80060824) of the angles at +0x28, +0x2A and +0x2C with its columns scaled by the halfwords at +0xB0, +0xB2 and +0xB4 (4096 is one).
+## Effect objects draw the model whose header is at +0x94 (GAME 0x80025540): the matrix is RotMatrix (SLES 0x80060824) of the angles at +0x28, +0x2A and +0x2C with its columns scaled by the halfwords at +0xB0, +0xB2 and +0xB4 (4096 is one for the raw vertices, 512 for the exported models, which are the vertices / 2048).
 const HEADER := 0x94
 const ANGLES := 0x28
 const SCALE := 0xB0
+## The size the draw code uses (512 = 1.0): SLES 0x8003E238 copies it from the model header when the model is bound, and an actor may set its own afterwards (the ships of ST30 use 1536).
+const ACTOR_SCALE := 0xE0
+const RIGID_SCALE := 0xB0  # the same copy for a model without joints (actor byte 0 bit 4, SLES 0x8003E390)
 const ROT_MATRIX := 0x80060824
 const SCRATCH := 0x801F0400
 const CONTROL := 0xA0
@@ -51,6 +56,7 @@ var control := -1
 var model_index := -1
 var removed := false
 var passive := false
+var bodies := {}
 var materials: Array[ShaderMaterial] = []
 var light := Vector3(128, 128, 128)
 var queued_damage := 0
@@ -224,10 +230,13 @@ func sync() -> void:
 		_orient()
 	else:
 		rotation.y = -float(machine.s16(address + 0x2A) & 4095) * TAU / 4096.0
+	if not passive:
+		var size := address + (RIGID_SCALE if machine.u8(address) & 4 else ACTOR_SCALE); var live := Vector3(machine.s16(size), machine.s16(size + 2), machine.s16(size + 4)) / 512.0
+		if live.x > 0.0 and live.y > 0.0 and live.z > 0.0 and live != model.scale: model.scale = live
 	max_health = machine.s16(address + HEALTH + 2)
 	health = machine.s16(address + HEALTH)
 	var bounds := machine.u32(address + BOUNDS)
-	hittable = not passive and (bounds != 0 or _part_hit() != 0) and max_health > 1 and health >= 0
+	hittable = (bounds != 0 and bodies.has(address + EFFECT_HIT_WORD) if passive else bounds != 0 or _part_hit() != 0) and max_health > 1 and health >= 0
 	collision_layer = 8 if hittable else 0
 	if hittable and not is_in_group("lock_targets"):
 		add_to_group("lock_targets")
@@ -292,8 +301,8 @@ func _orient() -> void:
 	for index in 9:
 		m.append(float(machine.s16(SCRATCH + 8 + 2 * index)) / 4096.0)
 	basis = Basis(Vector3(m[0], m[3], -m[6]), Vector3(m[1], m[4], -m[7]), Vector3(-m[2], -m[5], m[8]))
-	var factor := Vector3(machine.s16(address + SCALE), machine.s16(address + SCALE + 2), machine.s16(address + SCALE + 4)) / 4096.0
-	model.scale = base_scale * (factor if factor.x != 0.0 and factor.y != 0.0 and factor.z != 0.0 else Vector3.ONE)
+	var factor := Vector3(machine.s16(address + SCALE), machine.s16(address + SCALE + 2), machine.s16(address + SCALE + 4)) / 512.0
+	model.scale = factor if factor.x != 0.0 and factor.y != 0.0 and factor.z != 0.0 else base_scale
 
 
 func animate() -> void:
@@ -317,6 +326,15 @@ func receive_hit(damage: int, hit_flags: int, _direction: Vector3 = Vector3.ZERO
 func flush_hits() -> void:
 	if queued_damage == 0 and queued_flags == 0:
 		return
+	var target := hit_target()
+	var word := machine.u32(target)
+	machine.put32(target, ((word | queued_flags) & 0xFFFFF000) | mini((word & 0xFFF) + queued_damage, 0xFFF))
+	queued_damage = 0
+	queued_flags = 0
+
+
+func hit_target() -> int:
+	if passive: return address + EFFECT_HIT_WORD
 	var target := address + HIT_WORD
 	# Actors that allocate a separate record (ST3C boss class 0x73, init 0x800EF7D0) keep a pointer to an entry of the joint pool (SLES 0x8003EDEC, +0x20) in the +0x14C slot; their code reads the hit word at the record's start.
 	var inline_record := machine.u32(address + HIT_WORD)
@@ -327,7 +345,4 @@ func flush_hits() -> void:
 	var record := machine.u32(address + RECORD_POINTER)
 	if record >= 0x80000000 and record < 0x80200000 and machine.u32(address + BOUNDS) == record + RECORD_BOUNDS:
 		target = record
-	var word := machine.u32(target)
-	machine.put32(target, ((word | queued_flags) & 0xFFFFF000) | mini((word & 0xFFF) + queued_damage, 0xFFF))
-	queued_damage = 0
-	queued_flags = 0
+	return target

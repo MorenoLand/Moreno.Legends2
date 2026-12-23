@@ -75,7 +75,8 @@ func _input(event: InputEvent) -> void:
 	for action in ["cutscene_fast", "cutscene_rewind", "cutscene_pause"]:
 		if event.is_action(action) and Input.is_action_pressed(action): get_viewport().set_input_as_handled(); return
 func _process(delta: float) -> void:
-	owners = owners.filter(func(scene: Node) -> bool: return is_instance_valid(scene) and scene.is_inside_tree())
+	for index in range(owners.size() - 1, -1, -1):
+		if not is_instance_valid(owners[index]) or not owners[index].is_inside_tree(): owners.remove_at(index)
 	var scene: Node = owners.back() if not owners.is_empty() else null
 	# A scene that plays under a paused tree (the opening, behind the title menu) says itself when a menu covers it.
 	var blocked: bool = not scene.playback_active() if scene != null and scene.has_method("playback_active") else get_tree().paused

@@ -131,6 +131,10 @@ def export_projectile():
 	write_output(PROJECTILE_OUTPUT / "buster_projectile.png", png(32, 32, pixels))
 	write_output(PROJECTILE_OUTPUT / "buster_projectile_add.png", png(32, 32, additive))
 	manifest = {"source": "COMMON/GAME.BIN 0x800D0A04", "textures": {"normal": "buster_projectile.png", "additive": "buster_projectile_add.png", "tpage_normal": "0x000F", "tpage_additive": "0x002F", "clut": "0x7C92", "uv": [0, 32, 32, 32], "page_decode_tpage": "0x000F", "alpha": "CLUT STP bit from VRAM"}, "geometry": {"billboards": 2, "width_raw": "0x20 + (source_level * 8)", "world_unit_raw": 256, "rotation": "(source_frame << 7) & 0xFFF"}, "source_color_table": {"address": "0x800DCD70", "index": "source_level >> 1", "new_game_source_level": 0, "new_game_source": "GAME.BIN 0x800C35B0(a0=0), 0x800C3688-0x800C36A8 clears all weapon-stat rows; normal difficulty branches preserve zero Buster levels", "temporary_preset_level": 2, "temporary_preset_source": "0x800B09D0 backs up current stats and installs level two; 0x800B0A8C restores the backup", "rgb": [[255, 32, 32], [32, 192, 32], [160, 160, 32], [32, 32, 255], [240, 255, 16], [248, 255, 8], [240, 255, 16]]}, "buster_stats": {"address": hex(stats_pointer), "columns": ["damage", "maximum_shots", "lifetime_ticks", "rapid_delay_ticks"], "rows": stat_rows, "new_game_indices": [0, 0, 0, 0], "source": "0x800CF3B8/0x800CF40C/0x800CF440/0x800CF474 index separate attack/energy/range/rapid levels"}, "buster_controller": {"address": hex(0x800DC978 + 2 * 8), "bytes": controller, "repeat_pose": "controller[1] + rapid_delay_ticks", "base_repeat_ticks": controller[1] + stat_rows[0][3], "source": "GAME 0x800CF0E8-0x800CF16C schedules held-fire restart at the rapid threshold, without waiting for marker thirteen", "animation_restart_pose": controller[0], "runtime_tick_rate": 30}, "source_sections": sections}
+	for name, clut in (("fire", 0x7CD2), ("cold", 0x7DD1)): write_output(PROJECTILE_OUTPUT / f"status_{name}.png", png(256, 32, crop(decode_page(vram, 0x0F, clut, False), 0, 64, 256, 32)))
+	write_output(PROJECTILE_OUTPUT / "status_arc.png", png(16, 32, crop(decode_page(vram, 0x0F, 0x7D90, False), 0xA8, 0xA0, 16, 32)))
+	bubble_vram, _ = textures(ROOT / "build/disc-assets/DAT/ST50T.BIN"); write_output(PROJECTILE_OUTPUT / "status_bubble.png", png(128, 32, crop(decode_page(bubble_vram, 0x0E, 0x3CB8, False), 0, 0xC0, 128, 32)))
+	manifest["status"] = {"source": "GAME 0x800D5E94: additive 32x32 frames, frame = (tick + slot) & 7, one per listed joint", "fire": "status_fire.png", "cold": "status_cold.png", "arc": "status_arc.png", "bubble": "status_bubble.png", "half_size_raw": 0x30, "joints": [[joint for joint in struct.unpack_from("<16b", source, 0x30 + 0x800DD2FC - 0x800AD000 + row * 16)] for row in range(16)]}
 	manifest["impact_manifest"] = "impact.json"; export_projectile_impact()
 	write_output(PROJECTILE_OUTPUT / "manifest.json", json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 	return manifest
@@ -310,6 +314,10 @@ def export_menu():
 	write_output(MENU_OUTPUT / "title_copyright.png", png(512, 48, copyright_pixels)); sprites["title_copyright"] = {"file": "title_copyright.png", "dimensions": [512, 48], "native_rect": [64, 404, 512, 48], "source": {"archive": "COMMON/TITLE.BIN", "tpage": 10, "clut": 0x7C02, "renderer": "DEMO 0x800AE3A0"}}
 	logo_archive = ROOT / "build/disc-assets/COMMON/LOGO.BIN"; logo_vram, _ = textures(logo_archive); write_output(MENU_OUTPUT / "startup_capcom.png", png(544, 96, rgba(logo_vram, 640, 0, 544, 96, 4, 0, 496))); sprites["startup_capcom"] = {"file": "startup_capcom.png", "dimensions": [544, 96], "native_rect": [48, 192, 544, 96], "source": {"archive": "COMMON/LOGO.BIN", "tpage": 10, "clut": 0x7C00, "renderer": "SLES 0x800132F8"}}
 	cursor_atlas = rgba(vram, 640, 0, 256, 256, 4, 16, 496); rectangle = [224, 0, 32, 32]; write_output(MENU_OUTPUT / "title_cursor.png", png(32, 32, menu_crop(cursor_atlas, 256, rectangle))); sprites["title_cursor"] = {"file": "title_cursor.png", "dimensions": [32, 32], "source": {"archive": "COMMON/TITLE.BIN", "tpage": 10, "clut": 496 * 64 + 1, "uv": rectangle}}
+	for suffix, palette_x, rectangles in (("_selected", 0, ([0, 0, 120, 40], [0, 40, 192, 40], [120, 0, 128, 40], [0, 80, 208, 40])), ("", 48, ([0, 120, 120, 40], [0, 160, 192, 40], [120, 120, 128, 40], [0, 200, 208, 40]))):
+		atlas = rgba(vram, 768, 0, 256, 256, 4, palette_x, 498)
+		for row, rectangle in enumerate(rectangles):
+			name = f"title_difficulty_{row}{suffix}.png"; write_output(MENU_OUTPUT / name, png(rectangle[2], rectangle[3], menu_crop(atlas, 256, rectangle))); sprites[f"title_difficulty_{row}{suffix}"] = {"file": name, "dimensions": rectangle[2:], "source": {"archive": "COMMON/TITLE.BIN", "tpage": 12, "clut": 498 * 64 + palette_x // 16, "uv": rectangle, "renderer": "DEMO 0x800AE7A4"}}
 	pause = ROOT / "build/disc-assets/COMMON/SUBSCN.BIN"; pause_data = pause.read_bytes(); pause_vram, _ = textures(pause)
 	for role, section in [("map", 0), ("equipment", 0xD800), ("options", 0x18800), ("controller", 0x21000)]:
 		_, _, _, _, x, y, width, height = struct.unpack_from("<8H", pause_data, section + 12); body = section + 0x800
@@ -333,6 +341,7 @@ def export_menu():
 		start = ((palette_y + row) * 1024 + palette_x) * 2; font_vram[start:start + palette_width * 2] = init_data[0x8830 + row * palette_width * 2:0x8830 + (row + 1) * palette_width * 2]
 	font = rgba(font_vram, x, y, 256, 256, 4, 960, 508); write_output(MENU_OUTPUT / "font_atlas.png", png(256, 256, font)); sprites["font_atlas"] = {"file": "font_atlas.png", "dimensions": [256, 256], "source": {"archive": "COMMON/INIT.BIN", "section": "0x0", "pixel_file_offset": "0x800", "tpage": 31, "clut": 508 * 64 + 60}}
 	write_output(MENU_OUTPUT / "native_load_cursor.png", png(12, 12, menu_crop(font, 256, [192, 144, 12, 12]))); sprites["native_load_cursor"] = {"file": "native_load_cursor.png", "dimensions": [12, 12], "source": {"archive": "COMMON/INIT.BIN", "tpage": 31, "clut": 0x7F3C, "uv": [192, 144, 12, 12], "renderer": "SLES0x8004BC44..0x8004BD14", "branch": "window+0x20==0"}}
+	bar_vram, _ = textures(ROOT / "build/disc-assets/COMMON/GAME.BIN"); write_output(MENU_OUTPUT / "list_scroll_bar.png", png(16, 40, menu_crop(rgba(bar_vram, 832, 0, 256, 256, 4, 304, 509), 256, [240, 128, 16, 40]))); sprites["list_scroll_bar"] = {"file": "list_scroll_bar.png", "dimensions": [16, 40], "source": {"archive": "COMMON/GAME.BIN", "tpage": 13, "clut": 0x7F53, "uv": [240, 128, 16, 40], "renderer": "ST05T0x800E8438, ST04T0x800ED7F8, ST19T0x800F2CF4"}}
 	exe = (ROOT / "build/disc-assets/SLES_035.56").read_bytes(); codes = {**{str(i): i for i in range(10)}, **{chr(65 + i): 20 + i for i in range(26)}, **{chr(97 + i): 46 + i for i in range(26)}, "'": 12, "!": 13, "?": 14, "(": 17, ")": 18, "&": 72, "\uE049": 73, "/": 75, "-": 79, "\uE050": 80, ",": 89, '"': 90, ".": 91, ":": 19, ";": 99, "\uE061": 97, **{chr(0xE000 + code): code for code in (0x10, *range(0x51, 0x59), 0x5E, 0x5F, *range(0x64, 0x6B))}}; glyphs = {}
 	for char, code in codes.items():
 		advance = exe[0x8006B8F8 - 0x80010000 + 0x800 + code]; y_offset = 1 if code in (52, 55, 89, 91) else (2 if code in (61, 62, 70) else 0); glyphs[char] = {"native_code": code, "uv": [(code % 20) * 12, (code // 20) * 12, advance, 12], "advance": advance, "y_offset": y_offset}
@@ -453,8 +462,8 @@ def native_item_text(code):
 	while executable[cursor] != 0xFF and executable[cursor:cursor + 2] != b"\xFB\x1F": cursor += 1
 	return decode_native_text(executable[start:cursor])
 def native_program_trace(data, payload_offset, payload_size, message_offset, entry_offsets):
-	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; text_mode = False; runs = []; commands = []; unresolved = []; status = "bank_end"
-	lengths.update({0x0B: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6})
+	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; runs = []; commands = []; unresolved = []; status = "bank_end"
+	lengths.update({0x07: 4, 0x0B: 2, 0x23: 3, 0x48: 3, 0x49: 3, 0x4A: 3, 0x4B: 3, 0x13: 4, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6, 0x04: 4, 0x34: 4, 0x35: 4})
 	for _ in range(2048):
 		if cursor >= payload_size: break
 		value = data[payload_offset + cursor]
@@ -467,9 +476,7 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 			end = cursor
 			while end < payload_size and data[payload_offset + end] not in (0xFB, 0xFD, 0xFE, 0xFF): end += 1
 			raw = data[payload_offset + cursor:payload_offset + end]
-			if text_mode:
-				text = decode_native_text(raw)
-				if text: runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": raw.hex(), "text": text})
+			runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": raw.hex(), "text": decode_native_text(raw)})
 			cursor = end; continue
 		if cursor + 1 >= payload_size: status = "truncated_opcode"; break
 		opcode = data[payload_offset + cursor + 1]
@@ -477,9 +484,10 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 			status = f"unresolved_opcode_0x{opcode:02X}"; unresolved.append({"opcode": f"0x{opcode:02X}", "file_offset": payload_offset + cursor, "handler": native_message_handler(opcode), "reason": "Primary message operation is not decoded"}); break
 		length = lengths[opcode]
 		if opcode in (0x10, 0x11, 0x39) and cursor + 3 <= payload_size: length += data[payload_offset + cursor + 2] * (1 if opcode == 0x11 else 2)
+		if opcode == 0x13 and cursor + 4 <= payload_size: length += data[payload_offset + cursor + 3]
 		if cursor + length > payload_size: status = f"truncated_0x{opcode:02X}"; break
 		args = data[payload_offset + cursor + 2:payload_offset + cursor + length]; command = {"opcode": f"0x{opcode:02X}", "file_offset": payload_offset + cursor, "raw_arguments_hex": args.hex(), "arguments": list(args), "native_length": length, "handler": native_message_handler(opcode), "dispatch_table": "0x8006B61C"}
-		if opcode == 0x05: text_mode = True; command.update(header=data[payload_offset + cursor:payload_offset + cursor + length].hex(), effect="open_text_run")
+		if opcode == 0x05: command.update(header=data[payload_offset + cursor:payload_offset + cursor + length].hex(), effect="open_text_run")
 		elif opcode == 0x06:
 			x, y, width, lines, wide_lines = (args[0] << 8) | args[1], (args[2] << 8) | args[3], args[4], args[5] & 15, args[5] >> 4; command.update(effect="window_layout", text_origin=[x, y], glyph_origin=[x, y + 3], width_units=width, line_count=lines, wide_line_count=wide_lines, body_rect=[x - 7, y - 3, width * 2 + 3, lines * 16 + 7], body_rect_mixed_font=[x - 7, y - 3, width * 2 + 3, lines * 16 + wide_lines * 3 + 7], line_height=16, font_size=12, source="SLES0x8004C3B0..4C4D4; mixed font branch reads8009C832;494B4..495A4 and4BD18 normal glyph origin adds3 to textY")
 		elif opcode == 0x3C: command.update(effect="stage_request", destination_stage="ST%02X" % args[0], destination_area=args[1], destination_transform_raw=[struct.unpack(">h", bytes(args[2:4]))[0], struct.unpack(">h", bytes(args[4:6]))[0], struct.unpack(">h", bytes(args[6:8]))[0], struct.unpack(">H", bytes(args[8:10]))[0]], native_exit_fade=args[10], native_entry_fade=args[11], source="SLES0x8004E528..4E69C fills request block 0x80078D08 (type 2): +4 stage, +5 area, +0x10..+0x16 x/y/z/yaw, +0x18 arrival fade; SLES0x8001392C(args[10], 0) starts the exit fade; advances 14")
@@ -492,9 +500,13 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		elif opcode in (0x10, 0x39): command.update(effect="choice_wait", choice_count=args[0], cursor_coordinates=[list(args[index:index + 2]) for index in range(1, len(args), 2)], cancel_selects_index=args[0] if opcode == 0x39 else None, cancel_enabled=opcode == 0x39, selection_source="message_context.flags bits8..11", source=("4CA14 accepts Cross and Triangle" if opcode == 0x39 else "4C9A4 calls 4CA14 with a1=0: Triangle is skipped at 4CB7C, only Cross confirms") + ";4CC94 skips3+2*count")
 		elif opcode in (0x18, 0x24): command.update(effect="page_advance_wait", continuation_arrow=opcode == 0x18, native_wait="Cross pressed or Triangle previously held advances the existing page; no branch argument", source="SLES4D060 sets flag10;4DB84 also sets200000 which suppresses arrow at4B7C0..4B7D4")
 		elif opcode in (0x26, 0x27): command.update(effect="event_flag_set" if opcode == 0x26 else "event_flag_clear", flag_id=(args[0] << 8) | args[1])
+		elif opcode == 0x04: command.update(effect="delayed_close", delay_ticks=(args[0] << 8) | args[1], source="SLES0x8004C2D8..4C348: counts context+4 down once per update and closes the window through0x80048764 when it passes zero")
+		elif opcode in (0x34, 0x35): command.update(effect="player_health_add" if opcode == 0x34 else "player_energy_add", delta=int.from_bytes(args, "big", signed=True), value_address="0x8008C110" if opcode == 0x34 else "0x8008C232", source="SLES0x8004E1F4..4E24C calls0x80044070" if opcode == 0x34 else "SLES0x8004E250..4E2A8 calls0x8004411C, capped at player+0x190")
 		elif opcode == 0x2C: command.update(effect="player_flags_bit2", enabled=bool(args[0]), source_player="0x8008C0A0 byte0 bit0x02", source_consumer="SLES0x80023110 gates231C8; mesh-visibility semantic is not yet established")
 		elif opcode == 0x29: command.update(effect="message_context_flags", set_mask=0x20000 if args[0] == 0 else 0, clear_mask=0 if args[0] == 0 else 0x20000, predicate="argument==0 sets bit0x20000; nonzero clears", source="SLES0x8004DDC8..4DE14")
 		elif opcode == 0x1D: command.update(effect="message_context_flags", set_mask=0, clear_mask=0x10000, source="SLES0x8004D23C..4D260")
+		elif opcode == 0x1B: command.update(effect="voice_end_wait", source="SLES0x8004D1C0..4D214: with context flag0x2000 clear advances2 once0x8001AFD0 returns nonzero, returns0 (the program resumes on the next update)")
+		elif opcode == 0x1C: command.update(effect="message_context_flags", set_mask=0x10000, clear_mask=0, source="SLES0x8004D218..4D238")
 		elif opcode == 0x19: command.update(effect="native_sound_cue", sound_id=(args[0] << 8) | args[1], source="SLES0x8004D0D8..4D118 calls0x80020160")
 		elif opcode == 0x31: command.update(effect="native_noop", source="SLES0x80048288..4829C advances2 and returns0x101")
 		elif opcode == 0x0A:
@@ -508,6 +520,10 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		elif opcode == 0x0B:
 			command.update(effect="text_color_reset", source="program SLES0x80048288 advances2; text renderer FB 0B handler SLES0x8004C6B8 restores context+0x21 from +0x22")
 			runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": "", "text": chr(0xE0FF), "dynamic": "text_color", "native_length": 2})
+		elif opcode == 0x23: command.update(effect="variable_time_text", value_source=["0x8009C808", "message_context+0x64", "message_context+0x64"][min(args[0], 2)], time_format="race" if args[0] == 2 else "clock", source="SLES0x8004D9E0 formats through 0x8004D5B8: value >> 4 counts 50 Hz frames, the low digit is the hundredths")
+		elif opcode in (0x48, 0x49, 0x4A, 0x4B): command.update(effect={0x48: "ranking_time_select", 0x49: "ranking_name_text", 0x4A: "ranking_name_entry", 0x4B: "ranking_name_reset"}[opcode], ranking_index=args[0], ranking_table="0x8009C894", source={0x48: "SLES0x8004ED60: context+0x64 = time (+8) of the 12-byte ranking entry", 0x49: "SLES0x8004EE4C: three letters in 12-pixel cells", 0x4A: "SLES0x8004F118: 44 letters at 0x8006B9A4", 0x4B: "SLES0x8004F2D8: name = AAA"}[opcode])
+		elif opcode == 0x07: command.update(effect="window_wait", window_id=args[0], until="free" if args[1] else "idle", source="SLES0x8004C4D8: window word 0x8009F5B0+128*n; byte +3 set waits for 0, clear waits for no state bits 0xF0 or bit 0x08000000")
+		elif opcode == 0x13: command.update(effect="choice_message_open", window_id=args[0], candidate_indices=list(args[2:]), skip_index=255, bank_pointer="message_context+0x28", source="SLES0x8004CDCC: opens the message of the chosen row in window args[0] through 0x80048474 and keeps running the program")
 		elif opcode == 0x12: command.update(effect="nested_message_open", window_id=args[0], message_index=args[1], bank_pointer="message_context+0x28", source="SLES0x8004CD68: advances4, opens bank message args[1] in window args[0] through 0x80048474 and keeps running the program")
 		elif opcode == 0x41: command.update(effect="native_byte45_redirect", selector_address="0x8009C82D", candidate_indices=list(args), skip_index=255, bank_pointer="message_context+0x28", source="SLES0x8004E950..4EA10: byte 0x8009C82D 0/1/2 selects program byte +2/+3/+4, 0xFF continues after 5 bytes")
 		elif opcode == 0x2E: command.update(effect="text_advance_x", pixels=args[0] - 256 if args[0] > 127 else args[0], source="program SLES0x800482A0 advances3; glyph renderer handler SLES0x8004E00C (table 0x8006B74C) adds the signed byte to the pen x")
@@ -537,6 +553,14 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		# SLES0x8004E528 leaves the reader parked on FB3C (context flag 0x40, returns 0) until the stage changes, so the bytes after it are never drawn.
 		if opcode == 0x3C: status = "stage_request"; break
 	else: status = "step_limit"
+	# Next to an inserted value the edge spaces and line breaks of a run belong to the text.
+	values = [command["file_offset"] for command in commands if command["opcode"] in ("0x21", "0x23", "0x2E", "0x49")]
+	for index, run in enumerate(runs):
+		if run.get("dynamic"): continue
+		before = runs[index - 1]["file_offset"] if index else -1; after = runs[index + 1]["file_offset"] if index + 1 < len(runs) else payload_offset + payload_size; whole = decode_native_text(bytes.fromhex(run["raw_hex"]), False)
+		left = any(before < value < run["file_offset"] for value in values); right = any(run["file_offset"] < value < after for value in values)
+		if left or right: run["text"] = whole if left and right else whole.rstrip() if left else whole.lstrip()
+	runs = [run for run in runs if run["text"]]
 	for command in commands:
 		if command["opcode"] == "0x09": command.update(effect="text_speed", instant=command["arguments"][0] == 0, updates_per_glyph=command["arguments"][0], tick_rate=25)
 		elif command["opcode"] == "0x0F": command.update(effect="choice_row_marker", row_index=command["arguments"][0], primary_behavior="advance3 only", secondary_handler="0x8004C854", secondary_behavior="Highlight following glyphs when row index equals window choice bits8..11")
@@ -551,6 +575,12 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 	for previous, current in zip(runs, runs[1:]):
 		if previous.get("dynamic") or current.get("dynamic"): previous["text"] += native_run_separator(previous, current)
 	text = "".join(("" if previous is None or previous.get("dynamic") or run.get("dynamic") else "\n") + run["text"] for previous, run in zip([None, *runs], runs))
+	# A run that goes on on the same page keeps the space or line break its edge glyphs hold (decode_native_text trims them).
+	flow = {f"0x{code:02X}" for code in (0x08, 0x09, 0x0C, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x26, 0x27, 0x29, 0x30, 0x33)}
+	for previous, current in zip(runs, runs[1:]):
+		if previous.get("dynamic") or current.get("dynamic"): continue
+		between = [command["opcode"] for command in commands if previous["file_offset"] < command["file_offset"] < current["file_offset"]]; edges = (previous["raw_hex"][-2:], current["raw_hex"][:2])
+		if between and all(code in flow for code in between) and not previous["text"][-1:].isspace() and not current["text"][:1].isspace(): previous["text"] += "\n" if "fc" in edges else " " if "4c" in edges else ""
 	if chr(0x27E6) in text: unresolved.append({"reason": "Native glyph code is not mapped"})
 	redirects = [command for command in commands if command.get("effect", "").endswith("redirect")]; partial = bool(unresolved) or status not in ("0xFF", "stage_request")
 	return {"entrypoint_offset": message_offset, "program_start_offset": message_offset + 2, "program_end_offset": cursor, "program_file_offset": payload_offset + message_offset, "program_bytes_hex": data[payload_offset + message_offset:payload_offset + cursor].hex(), "termination": status, "terminated": status in ("0xFF", "stage_request"), "partial_display": partial, "input_gate_before_text": None, "text_runs": runs, "display_text_runs": runs, "display_text": text, "display_ready": bool(text), "commands": commands, "redirects": redirects, "unresolved": unresolved, "crossed_entrypoints": [offset for offset in entry_offsets if message_offset < offset < cursor]}
@@ -573,6 +603,15 @@ def record_native_message_paths(messages):
 		message["dynamic_text_runs"] = trace["dynamic_text_runs"]
 		message["display_resolution"] = {"status": "native_primary_program", "dispatch_table": "0x8006B61C", "dispatcher": "SLES0x800490D8/0x8004932C..0x8004934C", "requires_runtime_resolution": bool(redirects or trace["dynamic_text_runs"]), "root_message_index": message["index"], "bank_pointer": "message_context+0x28", "branch_commands": redirects, "state_context": ["native_save_byte14", "event_flags", "native_save_byte16 whenFB2A is present", "native_save_byte44 whenFB3F is present", "zenny whenFB2180 is present"], "nested_prefix_substitution": False}
 	return messages
+# The topics behind "What should I do?" at a save point: every town overlay carries the same bank and opens its message 0 when FB26 set flag 0x6F9 (ST04 0x800E8580..0x800E85AC); ST17 has them in its stage bank.
+DATA_TOPICS = {"ST04": 0x800F0648, "ST08": 0x800F32B0, "ST0B": 0x800EFDA8, "ST10": 0x800F8354, "ST19": 0x800FE50C, "ST1F": 0x80101C14, "ST23": 0x800F0604, "ST24": 0x800F2DA0, "ST29": 0x800F79F4, "ST3C": 0x800FF3C0, "ST48": 0x800F9AB8}
+def data_topics_bank(source_dir):
+	copies = {}
+	for stage, address in DATA_TOPICS.items():
+		data = (source_dir / f"DAT/{stage}T.BIN").read_bytes(); offset = address - 0x800E7000 + 0x30; count = struct.unpack_from("<H", data, offset)[0] // 2 - 1; size = struct.unpack_from("<H", data, offset + count * 2)[0]; copies[stage] = (data, offset, size, count)
+	if len({data[offset:offset + size] for data, offset, size, _count in copies.values()}) != 1: raise ValueError("The save point topic banks differ")
+	data, offset, size, count = copies["ST04"]
+	return {"source": {"file": "DAT/ST04T.BIN", "runtime_message_base": f"0x{DATA_TOPICS['ST04']:08X}", "index_table_file_offset": f"0x{offset:X}", "index_count": count}, "stages": list(DATA_TOPICS), "message_calls": [], "records": [], "messages": record_native_message_paths(native_text_messages(data, offset, size, count))}
 def export_dialogue(source_dir=None, output_dir=None):
 	source_dir = Path(source_dir) if source_dir else ROOT / "build/disc-assets"; output_dir = Path(output_dir) if output_dir else DIALOGUE_OUTPUT; output_dir.mkdir(parents=True, exist_ok=True); banks = {}
 	for stage, binding in discover_native_text_banks(source_dir).items():
@@ -591,6 +630,7 @@ def export_dialogue(source_dir=None, output_dir=None):
 	for bank in banks.values(): bank["source"]["stage_bank_load_binding"] = {"confirmed": True, "type_header": "0x12", "dispatch": "SLES 0x80018050 decrements header type and indexes four-byte table 0x8006954C", "handler": "SLES 0x80019140", "destination": "0x8010C000 + header.word[0x0C]", "copy": "SLES 0x8001825C copies from header+0x30 for header.word[0x04] bytes", "consumer": "GAME 0x800BDCF8 passes 0x8010C000 to SLES 0x80048474", "verified_source_headers": "All 82 exported DAT type-0x12 bank headers have destination offset 0."}
 	for bank in banks.values(): bank["source"]["native_text_controls"] = {"dispatch_table": "0x8006B61C", "dispatcher": "SLES0x80049114/4932C..4934C", "FB24": {"handler": native_message_handler(0x24), "native_length": 2, "effect": "Existing-page advance wait"}, "FB2C": {"handler": native_message_handler(0x2C), "native_length": 3, "effect": "Player byte0 bit0x02 toggle; exact render consumer unresolved"}, "FB33": {"handler": native_message_handler(0x33), "native_length": 3, "effect": "Voice descriptor; following bytes remain ordinary glyphs"}, "FB0E": {"handler": native_message_handler(0x0E), "native_length": 3, "effect": "Same-bank index redirect"}, "FB16": {"handler": native_message_handler(0x16), "native_length": 6, "selector": "saved byte14", "arguments": ["threshold", "above index", "equal index", "below index"]}, "FB28": {"handler": native_message_handler(0x28), "native_length": 6, "arguments": ["flagID high", "flagID low", "set index", "clear index"]}, "non_FB_bytes": "Primary49278..49318 treats bytes<FB as glyphs; command argument bytes are consumed by their actual native lengths"}
 	presentation = {"viewport": [320, 240], "font_size": 12, "line_height": 16, "typing": {"native_tick_rate": 25, "default_updates_per_glyph": 2, "default_initial_counter": 0, "default_reload_counter": 1, "default_source": "SLES4852C..48530 initializes context+7=1;4BE68 initializes+4=0;49290..492BC decrements and reloads", "sound_id": 132, "sound_source": "SLES49418..49428 calls20160(0x84)", "sound_gate_mask": "0xC0010000", "sound_gate_value": "0x00010000", "silent_native_glyphs": [76], "sound_frequency": "Once per native update if at least one non-space glyph was revealed in an eligible window", "instant_source": "FB09(0) sets40000;49398..493B0 loops immediately; still one sound per update"}, "continuation_arrow": {"atlas": "../menu/status_normal_atlas.png", "tpage": 13, "clut": "0x7FD0", "frames": [[152 + index * 8, 128, 8, 8] for index in range(6)], "frame_divisors_by_scratch5": {"1": 6, "2": 3, "other": 2}, "frame_expression": "floor(scratch_tick/divisor)%6", "position_expression": ["text_x+2*width_units-13", "body_y+body_height-9"], "required_flags": "0x10", "suppressed_flags": "0x200000", "source": "SLES0x8004B7AC..4B958; native GP0 fixed8 sprite opcode74"}}
+	banks["DATA_TOPICS"] = data_topics_bank(source_dir)
 	for bank in banks.values():
 		for message in bank["messages"]: message["program_trace"] = {key: value for key, value in message["program_trace"].items() if key not in ("commands", "text_runs", "display_text_runs", "dynamic_text_runs", "display_text", "display_ready")}
 	for stage, bank in banks.items(): write_output(output_dir / f"{stage}.json", json.dumps(bank, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -730,7 +770,7 @@ def _atlas(kind, trig, output):
 	x, y = 7 * WIDTH, 7 * HEIGHT
 	for row in range(HEIGHT): start = ((y + row) * atlas_width + x) * 4; pixels[start:start + WIDTH * 4] = bytes((31, 31, 31, 255)) * WIDTH
 	encoded = world.png(atlas_width, atlas_height, pixels); write_output(output, encoded)
-	return {"file": output.name, "size": [atlas_width, atlas_height], "tile_size": [WIDTH, HEIGHT], "columns": COLUMNS, "animated_frames": 63, "endpoint_frame": 63, "endpoint_rect": [x, y, WIDTH, HEIGHT], "mask_rgb5_max": 31, "storage": "RGB bytes store accumulated native RGB5 units0..31; alpha255; sample without source_color", "raster": "psxrecomp gpu_sw_renderer.c raster_gouraud_triangle; gpu_sw_edges.h biased32.32 exclusive bottom/right; float32 color interpolation", "hardware_pixel_parity": "not independently verified", "sha256": hashlib.sha256(encoded).hexdigest(), "frames": frames}
+	return {"file": output.name, "size": [atlas_width, atlas_height], "tile_size": [WIDTH, HEIGHT], "columns": COLUMNS, "animated_frames": 63, "endpoint_frame": 63, "endpoint_rect": [x, y, WIDTH, HEIGHT], "mask_rgb5_max": 31, "storage": "RGB bytes store accumulated native RGB5 units0..31; alpha255; sample without source_color", "raster": "software triangle rasteriser, gouraud; edge rule biased32.32 exclusive bottom/right; float32 color interpolation", "hardware_pixel_parity": "not independently verified", "sha256": hashlib.sha256(encoded).hexdigest(), "frames": frames}
 def export_fades(source_dir=None, output_dir=None):
 	source_dir = Path(source_dir) if source_dir else ROOT / "build/disc-assets"; output_dir = Path(output_dir) if output_dir else ROOT / "assets/fades"; output_dir.mkdir(parents=True, exist_ok=True); path = source_dir / "SLES_035.56"; source = path.read_bytes(); offset = lambda address: 0x800 + address - 0x80010000; trig = [list(struct.unpack_from("<2h", source, offset(0x80073E4C) + index * 64 * 4)) for index in range(64)]; speeds = list(struct.unpack_from("<5H", source, offset(0x8007890C + 0x174))); profiles = {}; atlases = {}
 	for base, blend in [(0, "subtract"), (8, "add")]:
@@ -746,7 +786,7 @@ def export_fades(source_dir=None, output_dir=None):
 		atlases[kind] = atlas
 		for subtype in range(2): profiles[f"0x{code + subtype:02X}"] = {"kind": kind, "blend": "add" if subtype else "subtract", "visible_ticks": 63, "tick_rate": 25, "feedback": True, "endpoint_rgb5": 31, "keep_mode": 0, "busy_settle_ticks": 3, "startup_buffer_gate": {"buffer_index": 1, "native_updates_by_request_parity": [1, 2], "source": "SLES0x80014310 waits alternating framebuffer1"}, "cleanup_gate": "GAME0x800AF108 passes keep_mode0;SLES15448 restores on buffer1,buffer0,buffer1 after endpoint", "source_controller": "SLES0x80014E0C" if kind == "circle" else "SLES0x800151BC", "atlas": kind}
 	for subtype in range(2): profiles[f"0x{0x30 + subtype:02X}"] = {"kind": "wipe", "blend": "subtract", "direction": "reveal", "from_right": bool(subtype), "strip_start": 16, "strip_step": 32, "visible_ticks": 10, "busy_settle_ticks": 1, "tick_rate": 25, "feedback": False, "source_controller": "SLES0x80013EF4 (mode 7, selected by 0x80013B20 for 0x30/0x31)", "native": "0x80015534 copies the displayed frame and keeps it; then a strip of the live scene, 16 px wide, grows by 0x20 px a tick (0x80013FEC..0x8001401C: x -= 0x20 for 0x31, w += 0x20) until it covers 0x140; 0x800156F0 releases the frame"}
-	manifest = {"viewport": [WIDTH, HEIGHT], "pal_game_tick_rate": 25, "source": {"file": "SLES_035.56", "sha256": hashlib.sha256(source).hexdigest(), "request": "0x8001392C", "gp": "0x8007890C", "uniform_speed_table": "0x80078A80", "trig_initializer": "0x800112BC", "trig_table": "0x80073E4C sampled every64 entries", "recomp_raster": "build/mega-man-legends-2-recomp/psxrecomp/runtime/src/gpu_sw_renderer.c"}, "uniform_speeds_rgb8": speeds, "trig64_sin_cos": trig, "profiles": profiles, "atlases": atlases}; write_output(output_dir / "manifest.json", json.dumps(manifest, indent=2) + "\n", encoding="utf-8"); return manifest
+	manifest = {"viewport": [WIDTH, HEIGHT], "pal_game_tick_rate": 25, "source": {"file": "SLES_035.56", "sha256": hashlib.sha256(source).hexdigest(), "request": "0x8001392C", "gp": "0x8007890C", "uniform_speed_table": "0x80078A80", "trig_initializer": "0x800112BC", "trig_table": "0x80073E4C sampled every64 entries"}, "uniform_speeds_rgb8": speeds, "trig64_sin_cos": trig, "profiles": profiles, "atlases": atlases}; write_output(output_dir / "manifest.json", json.dumps(manifest, indent=2) + "\n", encoding="utf-8"); return manifest
 
 import world
 

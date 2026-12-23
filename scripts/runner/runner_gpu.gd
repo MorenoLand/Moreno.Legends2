@@ -6,6 +6,12 @@ const END := 0xFFFFFF
 const TABLE_POINTER := 0x1F800048
 const PRIMITIVE_POINTER := 0x1F80004C
 const BAND_BYTES := 0x24
+## Pointer to the frame's draw environment; its sixteen slot list for flat pictures starts at +0x70 (cleared every frame by SLES 0x8001102C).
+const ENVIRONMENT := 0x80078DDC
+const PICTURE_LIST := 0x70
+const PICTURE_SLOTS := 16
+## The slot of that list whose packets lie behind the 3D view (+0x88: the scrolling clouds of ST3A 0x800F4530, the sky strips and rings of ST49, ST10, ST11 and ST20).
+const BACKDROP_SLOT := 6
 ## The GPU draws no polygon whose vertices lie more than 1023 apart horizontally or 511 apart vertically.
 const MAX_WIDTH := 1023
 const MAX_HEIGHT := 511
@@ -40,6 +46,7 @@ static func read(machine) -> Array:
 					if packet["textured"]:
 						abr = (int(packet["tpage"]) >> 5) & 3
 					packet["abr"] = abr
+					packet["slot"] = index
 					if _fits(packet["vertices"]):
 						result.append(packet)
 			next = tag & 0xFFFFFF
@@ -63,9 +70,25 @@ static func span(machine, from: int, to: int, state: Dictionary) -> Array:
 			if packet["textured"]:
 				state["abr"] = (int(packet["tpage"]) >> 5) & 3
 			packet["abr"] = state.get("abr", 0)
+			packet["address"] = address
 			if _fits(packet["vertices"]):
 				result.append(packet)
 		address += (words + 1) * 4
+	return result
+
+
+## The ordering table slot of every packet between two addresses of the primitive buffer. The table still holds older chains behind them, so a chain is followed only while it stays in the range.
+static func slots(machine, from: int, to: int) -> Dictionary:
+	var start: int = machine.u32(TABLE_POINTER) & 0x9FFFFF
+	var first := from & 0xFFFFFF
+	var last := to & 0xFFFFFF
+	var heads: PackedInt32Array = machine.ram.slice(start, start + ENTRIES * 4).to_int32_array()
+	var result := {}
+	for index in ENTRIES:
+		var next: int = heads[index] & 0xFFFFFF
+		while next >= first and next < last and not result.has(next | 0x80000000):
+			result[next | 0x80000000] = index
+			next = machine.u32(next | 0x80000000) & 0xFFFFFF
 	return result
 
 
@@ -78,6 +101,66 @@ static func bands(machine) -> Array:
 		var packet := _decode(machine, address)
 		if not packet.is_empty():
 			result.append(packet)
+	return result
+
+
+static func clear_pictures(machine) -> void:
+	for slot in PICTURE_SLOTS:
+		machine.put32((machine.u32(ENVIRONMENT) | 0x80000000) + PICTURE_LIST + slot * 4, END)
+
+
+## The textured rectangles of free size (0x64 to 0x67) in the picture list, in draw order (last slot first); each takes its texture page from the draw-mode packet (0xE1) before it.
+static func pictures(machine) -> Array:
+	var list: int = (machine.u32(ENVIRONMENT) | 0x80000000) + PICTURE_LIST
+	var result := []
+	var mode := 0
+	var guard := 0
+	for slot in range(PICTURE_SLOTS - 1, -1, -1):
+		var next: int = machine.u32(list + slot * 4) & 0xFFFFFF
+		while next != END and next > 0 and next < 0x200000 and guard < 64:
+			guard += 1
+			var address := next | 0x80000000
+			var command: int = machine.u8(address + 7)
+			if command == 0xE1:
+				mode = machine.u16(address + 4) & 0x1FF
+			elif command & 0xFC == 0x64:
+				result.append(_rectangle(machine, address, mode))
+			next = machine.u32(address) & 0xFFFFFF
+	return result
+
+
+static func _rectangle(machine, address: int, mode: int) -> Dictionary:
+	var command: int = machine.u8(address + 7)
+	var origin := Vector2(machine.s16(address + 8), machine.s16(address + 10))
+	var side: int = [0, 1, 8, 16][(command >> 3) & 3]
+	var extent := Vector2(side, side) if side > 0 else Vector2(machine.u16(address + 16), machine.u16(address + 18))
+	var corner := Vector2(machine.u8(address + 12), machine.u8(address + 13))
+	var color := Color8(machine.u8(address + 4), machine.u8(address + 5), machine.u8(address + 6))
+	var vertices: Array[Vector2] = [origin, origin + Vector2(extent.x, 0), origin + Vector2(0, extent.y), origin + extent]
+	var uvs: Array[Vector2] = [corner, corner + Vector2(extent.x, 0), corner + Vector2(0, extent.y), corner + extent]
+	var colors: Array[Color] = [color, color, color, color]
+	return {"cmd": command, "textured": true, "translucent": command & 2 != 0, "tpage": mode, "clut": machine.u16(address + 14), "abr": (mode >> 5) & 3, "vertices": vertices, "colors": colors, "uvs": uvs}
+
+
+## The frame's packets behind the 3D view, by address in draw order.
+static func backdrop(machine) -> Dictionary:
+	var next: int = machine.u32((machine.u32(ENVIRONMENT) | 0x80000000) + PICTURE_LIST + BACKDROP_SLOT * 4) & 0xFFFFFF
+	var result := {}
+	var mode := 0
+	while next != END and next > 0 and next < 0x200000 and result.size() < 2000 and not result.has(next | 0x80000000):
+		var address := next | 0x80000000
+		var command: int = machine.u8(address + 7)
+		if command == 0xE1:
+			mode = machine.u16(address + 4) & 0x1FF
+			result[address] = {}
+		elif command & 0xE4 == 0x64:
+			result[address] = _rectangle(machine, address, mode)
+		else:
+			result[address] = _decode(machine, address)
+			if not result[address].is_empty():
+				if result[address]["textured"]: mode = int(result[address]["tpage"])
+				result[address]["abr"] = (mode >> 5) & 3
+		next = machine.u32(address) & 0xFFFFFF
 	return result
 
 

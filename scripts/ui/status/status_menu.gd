@@ -178,7 +178,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		cycle_page(-1 if event.button_index == JOY_BUTTON_LEFT_SHOULDER else 1)
 		get_viewport().set_input_as_handled()
 	elif page == "equipment" and equipment_slot >= 0 and (event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right")):
-		var count := 3 if equipment_category == "body_parts" else 2
+		var count: int = 3 if equipment_category == "body_parts" else host.gameplay.player.part_slots()
 		_equipment_list(equipment_category, posmod(equipment_slot + (1 if event.is_action_pressed("ui_right") else -1), count))
 		queue_redraw()
 		get_viewport().set_input_as_handled()

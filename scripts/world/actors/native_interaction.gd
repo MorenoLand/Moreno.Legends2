@@ -67,7 +67,7 @@ static func resolve_pose(record: Dictionary, native_context: Dictionary) -> Dict
 		if guard >= 0 and bool(flags.get(guard, flags.get(str(guard), false))): continue
 		if int(player[0]) == int(candidate["player_xz"][0]) and int(player[2]) == int(candidate["player_xz"][1]): selected = candidate; break
 	var raw: Array = record["transform_raw"]
-	return {"position": [-float(selected["actor_xz"][0]) / 256.0, -float(raw[1]) / 256.0, float(selected["actor_xz"][1]) / 256.0], "yaw_raw": int(selected["yaw_raw"]), "yaw_turns": -float(selected["yaw_raw"]) / 4096.0, "floor_height": bool(record["transform"].get("floor_height", false)), "native_resolver_result": int(selected.get("result", 0)), "arrival_message_index": int(selected.get("arrival_message_index", -1))}
+	return {"position": [-float(selected["actor_xz"][0]) / 256.0, -float(raw[1]) / 256.0, float(selected["actor_xz"][1]) / 256.0], "yaw_raw": int(selected["yaw_raw"]), "yaw_turns": -float(selected["yaw_raw"]) / 4096.0, "floor_height": bool(record["transform"].get("floor_height", false)), "native_resolver_result": int(selected.get("result", 0)), "arrival_message_index": int(selected.get("arrival_message_index", -1)), "arrival_event_flag": int(selected.get("arrival_event_flag", -1))}
 static func can_play(node: Node3D, event_script: Node) -> bool:
 	var item: Node = node.get_meta("native_item_controller") if is_instance_valid(node) and node.has_meta("native_item_controller") else null
 	if is_instance_valid(item): return item.can_interact()

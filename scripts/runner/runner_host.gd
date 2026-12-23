@@ -1,6 +1,9 @@
 extends Node
 ## Runs the original game code of an opted-in stage (assets/runner/manifest.json "attach") beside the port: the port's player, flags and messages feed the emulated game, and its actors, scenes, camera, sound and stage requests drive the port.
 
+const BACKGROUND_BANDS := 0x80078F14  # the colour band table GAME 0x800BEF64 binds; with none it sets CLEAR_FRAME (the draw environment clears the frame, colour 0,0,0)
+const CLEAR_FRAME := 0x80078F1E
+const FLUTTER_DECKS := ["ST04", "ST05", "ST06", "ST07"]  # the port shows the outside through their windows; the original clears to black there too
 const Props := preload("res://scripts/world/actors/native_props.gd")
 const Machine := preload("res://scripts/runner/mips_machine.gd")
 const Effects := preload("res://scripts/runner/runner_effects.gd")
@@ -8,8 +11,10 @@ const Backdrop := preload("res://scripts/runner/runner_backdrop.gd")
 const Session := preload("res://scripts/runner/runner_session.gd")
 const View := preload("res://scripts/runner/runner_actor_view.gd")
 const Barriers := preload("res://scripts/runner/runner_barriers.gd")
+const HitPoints := preload("res://scripts/runner/runner_hit_points.gd")
 const RoomVariants := preload("res://scripts/world/flutter/room_variants.gd")
 const NativeFloor := preload("res://scripts/world/core/native_floor.gd")
+const NativeMaterial := preload("res://scripts/world/rendering/native_material.gd")
 const PlayerScene := preload("res://scripts/runner/runner_player_scene.gd")
 const DIRECTORY := "res://assets/runner/"
 const PLAYER := 0x8008C0A0
@@ -28,21 +33,37 @@ const SCENE_ACTIVE := 0x8007CEC0
 ## Pad words the original reads: buttons pressed this frame (bit 3 is Start, which GAME 0x800C10B4 turns into a scene skip) and how many ticks the port holds it, so a tap is seen on both parities of the scratch frame byte the skip tests.
 const PAD_PRESSED := 0x8009BEEC
 const START_MASK := 0x8
+const CONFIRM_MASK := 0x4000
 const START_TICKS := 3
 ## The game mode word (GAME block +0) the runner's frames settle at, and the field mode the skip test GAME 0x800C10B4 requires.
 const FIELD_IDLE := 0x200
 const FIELD_RUNNING := 0x203
 const REQUEST := 0x80078D08
+const GAUGES := 0x800E0C2C
+const GAUGE_DEFENDED := 4
+const STATUE_RECORD := 0x8010202C  # ST3C 0x800F73BC: the gold statue object (class 0x50, type 0) stores its +0xBC record here
+const FIRST_PLACE := 0x8009C89C  # circuit ranking of the game block, first time of circuit (stage - 0x59) at 0x24 bytes each
+const DOOR_LATCH := 0x700  # set by a door contact (GAME 0x800B8508) and cleared by the stage's door scene (ST0F 0x800FC03C), which the port leaves by changing the stage
 ## How far below the hands a carried block starts (metres; negative: its base rests above the hands, over the head).
 const CARRY_DROP := -0.12
 const LIFE := 0x70
 const ZENNY := 0x8009C810  # the wallet word of the game block (+0x28), read by the Status screen at SLES 0x8004FB60
 ## SLES main loop state word: the tutorial's end (ST4A area 0 handler 0x800E74B8..0x800E7504, after message 0x2D set flag 0x68E) starts the screen wipe, then stores 2 here and points the main loop at the title (0x800128D4(0x80012B48)).
 const LOOP_STATE := 0x80078F80
+## Step of the ending's save prompt (ST54 0x800EF74C, table 0x800F6ED8): 4 looks for a memory card, 1 closes the prompt and lets the scene go on.
+const CLEAR_SAVE_STEP := 0x800F6F10
 const LOOP_TITLE := 2
 const FLAG_BYTES := 256
-## Saved halfwords of the game block the dialogue adds to (event_script opcode 0x37 modes 1 and 2: the Pokte donation total spent by ST25's rebuild handler) and the context keys that mirror them.
-const COUNTERS := {"native_save_word78": 0x8009C860, "native_save_word7A": 0x8009C862}
+## Saved halfwords of the game block the dialogue adds to (event_script opcode 0x37 modes 1 and 2: the Pokte donation total spent by ST25's rebuild handler) and the context keys that mirror them; +0x1C is the cleared difficulty the ending's results (ST54 0x800EF314) store.
+const COUNTERS := {"native_save_word1C": 0x8009C804, "native_save_word78": 0x8009C860, "native_save_word7A": 0x8009C862, "native_word118": 0x8009C900}  # +0x118: the work word a stage leaves to the next one (ST0E keeps the train's health there between the two halves of its battle)
+## Roll's diary entries (0xFF free): the original appends them at an area start inside the runner (SLES 0x80051710), the port at its own area changes.
+const DIARY := 0x8009C874
+const DIARY_SLOTS := 32
+## The circuit rankings: three places on each of three circuits, 12 bytes each (four glyph halfwords of the name, then the time).
+const RANKINGS := 0x8009C894
+const RACE_STAGES := ["ST59", "ST5A", "ST5B"]
+## Message windows, 128 bytes each: the time at +0x64 and the number at +0x68 are set by the stage right after it opened the message.
+const WINDOWS := 0x8009F5B0
 const NATIVE_HZ := 25.0
 const CAMERA_DISTANCE := 1024
 const DOORS := [0x161, 0x261, 0x361]
@@ -51,15 +72,23 @@ const RADIO_WINDOW := 4
 const SELF_RELOAD := ["ST54"]
 ## The area a self-reloading stage has entered: its request states 2 and 3 never write the game block's area byte (it stays 0 in ST54), the destination area stays in the request block (+5) and the scene reads it.
 var reload_area := -1
-## The credits (ST57 scene 0x6E, handler 0x800E7298): state 1 (0x800E769C) waits until the word at 0x8019E20C, a field of the sound/stream driver block at 0x8019E200 that SLES 0x8001C128 ticks and that the runner does not run, reads 10, and the page timer (state 2, 0x800E784C) compares it against page times spaced 12 to 13 apart (whose fades last 30 ticks). The host counts whole seconds of the scene clock into it from the start; that the word is elapsed seconds of the credits stream is inferred from the page spacing, not traced to the driver.
-const CREDITS_STAGE := "ST57"
-const STREAM_CLOCK := 0x8019E20C
+## Pages of the credits stream already in video memory (ST57: the stream carries the page pictures between its sound chunks).
+var pages_shown := 0
 const STORY_BYTE := 0x8009C7FD
+## The original camera record: its state word (+4) is 2 while a conversation holds the camera on the target at +0xE0 (SLES 0x80016958) and leaves 2 when the conversation ends (0x80016A00).
+const TALK_CAMERA := 0x8007D010
+const TALK_HELD := 2
+const WEATHER := "res://assets/weather/manifest.json"
+var talk_camera: Node3D
+const MENU_SCENES := [0x08, 0x30, 0x74]  # shop (flag 0x6FF), item development (flag 0x6FD) and Roll's diary (flag 0x690): the port's own menus play them in every stage
 const BANK_POINTER := 0x1F800074
 ## The map's placement table (4 + 8 bytes per placement; byte +3 low bits are the placement state GAME 0x800C010C writes and 0x800C00D4 reads).
 const PLACEMENTS := 0x1F80008C
 const SHAKE := 0x800750E8
 const EFFECT_MESH_SKEW := 0x24
+## The armor's level (byte per armor at SUBSCN 0x801E24F4): the player's hit box carries it (GAME 0x800C48C0) and SLES 0x800434A4 compares it with the level of the body that touches him.
+const ARMOR_LEVEL := 0x1AB
+const ARMOR_LEVELS := [0, 2, 1, 3, 2, 5, 0, 7]
 const HIT_FIRST := 0x1D4
 const HIT_SECOND := 0x1E4
 const HIT_SOURCE := 0x1DC
@@ -77,12 +106,16 @@ var views: Dictionary = {}
 var elapsed := 0.0
 var flags_shadow := PackedByteArray()
 var counter_shadow := {}
+var diary_shadow: Array = []
 var placement_states := {}
+var stream_states := {}
 var scene_mode := false
 var scene_camera: Camera3D
 var camera_state: Array = []
 var boss_view: Node3D
 var barriers := Barriers.new()
+var hit_points := HitPoints.new()
+var hose_held := false
 var player_scene: Node
 var port_classes: Array = []
 ## Lifter blocks (attach rule lift_classes). Phases: 1 pickup requested, 2 carried, 3 thrown this tick, 4 dropped this tick.
@@ -115,11 +148,30 @@ var last_wall := 0
 var effects: CanvasLayer
 var backdrop: CanvasLayer
 var strips: Array = []
+var sky: CanvasLayer
+var built_sky: Array = [[], [], []]
 var pending_story := 0
 var job: Thread
 var ticking := false
 var closing: Array = []
+var rankings_shadow: Array = []
+var race_clock: Control
+var race_clock_window := -1
 var hold_released := false
+var hold_escaped := false
+var hold_counting := false
+var hold_gripped := false
+var defended: Array = []
+var statue: Array = []
+var first_place := 0
+## Roll's follower object in the Calinca Tundra (ST0DT constructor 0x800EBD78: type 0x23, class 96). The port draws its own follower; lifting her runs the original's selection on this one and its slap reaction.
+const ROLL_TYPE := 0x23
+const ROLL_CLASS := 96
+var lift_pressed := false
+var slapped := false
+var slapping_roll: Node3D
+var difficulty := 0
+var player_held := false
 var requested_area := -1
 var grab_view: Node3D
 var built: Array = []
@@ -127,6 +179,7 @@ var built_world: Array = []
 var shake := 0
 var holding := 0
 var start_ticks := 0
+var start_mask := START_MASK
 ## Blade Arm combo: the shot controller (special_blade.gd) sets the press and the tank here and reads the original handler's answer (control, animation frame, tank, done).
 var combo: Dictionary = {}
 const Playback := preload("res://scripts/cinematics/scene_playback.gd")
@@ -156,6 +209,10 @@ static func attach(parent: Node3D, stage_name: String, area_index: int, context:
 	if gameplay == null or parent != _level_of(gameplay, stage_name, area_index):
 		return
 	var existing := gameplay.get_node_or_null("RunnerHost")
+	if existing != null and existing.stage != stage_name:
+		existing.name = "RunnerHostLeaving"
+		existing.queue_free()
+		existing = null
 	if existing != null:
 		existing.level_loaded(parent, area_index)
 		return
@@ -168,6 +225,21 @@ static func attach(parent: Node3D, stage_name: String, area_index: int, context:
 	host.pin_arrival = bool(rule.get("original_start", false))
 	gameplay.add_child(host)
 	host.start(parent, area_index, int(context["native_save_byte14"]))
+
+## Whether the stage's original code starts this scene itself in this session.
+static func plays_scene(stage_name: String, scene: int, context: Dictionary) -> bool:
+	var rule: Dictionary = Props._read_manifest(DIRECTORY + "manifest.json").get("stages", {}).get(stage_name, {}).get("attach", {})
+	return bool(rule.get("enabled", false)) and int(context.get("native_save_byte14", 0)) >= int(rule.get("min_story", 0)) and not float(scene) in rule.get("port_scenes", [])
+
+## Waits for the stage's original code: the session opens on a thread, and control before it is done would start in a stage without its actors (or, with original_start, at the port's spawn).
+static func placed(gameplay: Node) -> void:
+	var host := gameplay.get_node_or_null("RunnerHost")
+	if host == null or not (host.opening or host.loader != null):
+		return
+	AssetStore._block(AssetStore._stage_title(host.stage))
+	while is_instance_valid(host) and (host.opening or host.loader != null):
+		await AssetStore.get_tree().process_frame
+	AssetStore._unblock()
 
 func start(parent: Node3D, area_index: int, story: int) -> void:
 	level = parent
@@ -198,7 +270,9 @@ func _open_sync() -> void:
 	_loaded(opened)
 
 func _open_worker() -> bool:
-	return session.open(stage)
+	var opened := session.open(stage)
+	if opened: _leave_out_port_effects()
+	return opened
 
 func _loaded(opened := true) -> void:
 	if loader != null:
@@ -215,25 +289,36 @@ func _loaded(opened := true) -> void:
 	effects.name = "RunnerEffects"
 	add_child(effects)
 	effects.configure(DIRECTORY + str(manifest["vram"]))
+	if manifest.has("stream"): effects.move_child(effects.canvases[2], effects.canvases[1].get_index())  # the credits darken the backdrop under a logo before the page is added on it
 	add_child(effects.world)
 	backdrop = Backdrop.new()
 	backdrop.name = "RunnerBackdrop"
 	add_child(backdrop)
 	backdrop.configure()
+	sky = Effects.new()
+	sky.name = "RunnerSky"
+	add_child(sky)
+	sky.configure("", -9)
 	session.hle.bridge.grab_handler = Callable(self, "_grab")
+	session.hle.bridge.hold_handler = Callable(self, "_hold")
 	gameplay.player.hold_ended.connect(_hold_ended)
 	port_classes = manifest["attach"]["port_classes"]
 	lift_classes = manifest["attach"].get("lift_classes", [])
 	barriers.load_stage(stage)
-	for scene in manifest["attach"]["port_scenes"]:
+	for scene in manifest["attach"]["port_scenes"] + MENU_SCENES:
 		session.hle.bridge.blocked_scenes[int(scene)] = true
 	var flags: Dictionary = gameplay.native_context.get("event_flags", {})
+	for latch in [DOOR_LATCH, str(DOOR_LATCH)]: flags.erase(latch)
 	area = int(gameplay.get_meta("runner_start_area", area))
 	_read_animations(str(manifest["models_directory"]), animations)
 	if manifest.has("bank1"):
 		_read_animations(str(manifest["bank1"]["models_directory"]), bank_animations, SUB_KEY)
-	session.begin(int(("0x" + stage.substr(2)).hex_to_int()), area, pending_story, flags)
-	flags_shadow = session.read_flags()
+	var number := ("0x" + stage.substr(2)).hex_to_int()
+	session.select_archive(number, area, pending_story, flags)
+	_drain_bridge()  # the chosen model archive has to be in place before the first views and gauges
+	difficulty = int(gameplay.native_context.get("native_save_byte16", 0))
+	session.begin(number, area, pending_story, flags, difficulty)
+	flags_shadow = session.entry_flags
 	_stop_on_fault()
 	last_story = pending_story
 	last_committed = pending_story
@@ -250,6 +335,9 @@ func _adopt_start() -> void:
 
 # A stage handover reparents the host while its session is still loading; only a host that is going away joins its threads.
 func _exit_tree() -> void:
+	Props.original_area_change = false
+	if is_instance_valid(gameplay) and is_instance_valid(gameplay.player): gameplay.player.underwater = false
+	if is_instance_valid(race_clock): race_clock.queue_free()
 	Playback.end(self)
 	if is_queued_for_deletion():
 		if loader != null:
@@ -257,6 +345,7 @@ func _exit_tree() -> void:
 		_join()
 	if is_instance_valid(gameplay) and is_instance_valid(gameplay.get("sky")):
 		gameplay.sky.set_canvas_backdrop(false)
+		gameplay.sky.set_clear_black(false)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
@@ -279,8 +368,10 @@ func _read_animations(directory: String, into: Dictionary, key_base := 0) -> voi
 func _bank_loaded(entry: Dictionary) -> void:
 	keyframes.clear()
 	if entry.has("vram"):
-		effects.vram = FileAccess.get_file_as_bytes(DIRECTORY + str(entry["vram"]))
+		effects.vram = _patched(effects.vram, FileAccess.get_file_as_bytes(DIRECTORY + str(entry["vram"])))
 		effects.textures.clear()
+	if not entry.has("models_directory"):
+		return
 	var sub := int(entry["bank"]) == 1
 	if sub:
 		manifest["bank1"] = entry
@@ -296,6 +387,39 @@ func _bank_loaded(entry: Dictionary) -> void:
 			views[actor].queue_free()
 			views.erase(actor)
 
+## Uploads the page pictures the stream clock has passed; after a rewind they are applied again from the stage's own video memory.
+func _sync_pages() -> void:
+	if not manifest.has("stream"):
+		return
+	var pages: Array = manifest["stream"]["pages"]
+	var clock: int = session.machine.u32(Session.STREAM_CLOCK) if session.stream_start >= 0 else -1
+	var count := pages.filter(func(page: Dictionary) -> bool: return int(page["clock"]) <= clock).size()
+	if count == pages_shown:
+		return
+	if count < pages_shown:
+		effects.vram = FileAccess.get_file_as_bytes(DIRECTORY + str(manifest["vram"]))
+		pages_shown = 0
+	for page: Dictionary in pages.slice(pages_shown, count):
+		effects.vram = _patched(effects.vram, FileAccess.get_file_as_bytes(DIRECTORY + str(page["vram"])))
+	effects.textures.clear()
+	pages_shown = count
+
+## Video memory after a pack's texture uploads: the patch holds a span count, (start, length) pairs in ascending order and the bytes of the spans.
+static func _patched(vram: PackedByteArray, patch: PackedByteArray) -> PackedByteArray:
+	var count := patch.decode_u32(0)
+	var source := 4 + count * 8
+	var cursor := 0
+	var result := PackedByteArray()
+	for index in count:
+		var start := patch.decode_u32(4 + index * 8)
+		var length := patch.decode_u32(8 + index * 8)
+		result.append_array(vram.slice(cursor, start))
+		result.append_array(patch.slice(source, source + length))
+		source += length
+		cursor = start + length
+	result.append_array(vram.slice(cursor))
+	return result
+
 func level_loaded(parent: Node3D, area_index: int) -> void:
 	level = parent
 	placement_states.clear()
@@ -304,6 +428,7 @@ func level_loaded(parent: Node3D, area_index: int) -> void:
 			view.queue_free()
 	views.clear()
 	barriers.clear()
+	hit_points.clear()
 	boss_view = null
 	if loader != null or opening:
 		area = area_index
@@ -344,19 +469,12 @@ func _arrival_raw(machine: Machine) -> Array:
 
 func _request_area(area_index: int) -> void:
 	var machine: Machine = session.machine
-	session.apply_area_bank(area_index)
 	_sync_player_in()
 	own_request = true
-	machine.put8(REQUEST, 0xFF)
-	machine.put8(REQUEST + 5, area_index)
-	machine.put16(REQUEST + 8, 0)
-	machine.put16(REQUEST + 0xC, 0)
 	var arrival := _arrival_raw(machine)
 	arrival_hold = ARRIVAL_TICKS if arrival_pinned else 0
 	arrival_point = arrival
-	machine.put16(REQUEST + 0x10, arrival[0])
-	machine.put16(REQUEST + 0x12, arrival[1])
-	machine.put16(REQUEST + 0x14, arrival[2])
+	session.walk_to_area(area_index, arrival, machine.u16(PLAYER + 0x2A))
 
 func _physics_process(delta: float) -> void:
 	if opening:
@@ -408,9 +526,17 @@ func _physics_process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("interact") and not bool(gameplay.dialogue_box.get("active")):
 		interact_pending = true
-	if scene_mode and event.is_action_pressed("ui_cancel"):
+	if stage == "ST0D" and event.is_action_pressed("special") and not bool(gameplay.dialogue_box.get("active")):
+		var player = gameplay.player
+		lift_pressed = player.combat_allowed and player.active_special() == 0 and player.is_on_floor() and player.hurt_phase.is_empty() and player.interaction_role.is_empty() and player.special_action.is_empty() and not is_instance_valid(player.carried_actor)
+	var question: Dictionary = gameplay.dialogue_box.current_native_choice if bool(gameplay.dialogue_box.get("active")) else {}
+	if scene_mode and event.is_action_pressed("ui_cancel") and (question.is_empty() or bool(question.get("cancel_disabled", false))):  # an open question takes the key as its own cancel
 		start_ticks = START_TICKS
+		start_mask = START_MASK
 		get_viewport().set_input_as_handled()
+	elif scene_mode and stage == "ST54" and (event.is_action_pressed("interact") or event.is_action_pressed("ui_accept")):
+		start_ticks = START_TICKS
+		start_mask = CONFIRM_MASK  # the results page also goes on with Cross (ST54 0x800EF724)
 
 func _flush_ports() -> void:
 	var machine: Machine = session.machine
@@ -418,6 +544,7 @@ func _flush_ports() -> void:
 		if is_instance_valid(view):
 			view.flush_hits()
 	barriers.flush(machine)
+	hit_points.flush(machine)
 	for window: int in closing:
 		if window >= 0:
 			session.hle.bridge.windows.erase(window)
@@ -468,7 +595,12 @@ func _frames(batch: int) -> void:
 func _render(view: Array) -> void:
 	var drawn: Dictionary = session.render_world() if not view.is_empty() else {}
 	built = effects.build(drawn["screen"], session.gte_projection(), view[0], view[1]) if not view.is_empty() else []
+	var pages: Array = session.pages() if not view.is_empty() else []
+	if not pages.is_empty():
+		var flat: Array = effects.build_pictures(pages, view[1])
+		for mode in built.size(): built[mode].append_array(flat[mode])
 	built_world = effects.build_world(drawn) if not view.is_empty() else []
+	built_sky = effects.build(Effects.widen(drawn["backdrop"], view[1].x / view[1].y), session.gte_projection(), view[0], view[1]) if not view.is_empty() else [[], [], []]
 	strips = session.background() if not view.is_empty() else []
 
 func _tick(batch := 1) -> void:
@@ -483,6 +615,8 @@ func _tick(batch := 1) -> void:
 			machine.put16(PLAYER + 0x16, arrival_point[1])
 			machine.put16(PLAYER + 0x1A, arrival_point[2])
 	machine.put8(PLAYER + 0x9F, machine.u8(PLAYER + 0x9F) | 0x80 if scene_mode or gameplay.player.is_on_floor() else machine.u8(PLAYER + 0x9F) & 0x7F)
+	# State 1 with the standing handler entered (GAME 0x800C9048); the control request 0x800CDD8C is refused until then
+	if not scene_mode and gameplay.player.is_on_floor() and machine.u32(PLAYER + 8) in [0, 1]: machine.put32(PLAYER + 8, 0x10001)
 	_sync_flags_in()
 	var allow_request := scene_mode or scene_grace > 0 or own_request
 	scene_grace = maxi(scene_grace - 1, 0)
@@ -492,24 +626,30 @@ func _tick(batch := 1) -> void:
 	_fire_pending()
 	_examine()
 	var mode := machine.u16(Session.GAME_BLOCK)
-	if stage == CREDITS_STAGE:
-		machine.put32(STREAM_CLOCK, session.frame_count / int(NATIVE_HZ))
+	_sync_pages()
 	if start_ticks > 0:
 		start_ticks -= 1
-		machine.put16(PAD_PRESSED, START_MASK)
-		if mode == FIELD_IDLE:
+		machine.put16(PAD_PRESSED, start_mask)
+		if mode == FIELD_IDLE and start_mask == START_MASK:
 			machine.put16(Session.GAME_BLOCK, FIELD_RUNNING)
 	var camera := _view_camera()
+	machine.put8(PLAYER + 0xBE, 0)
 	await _frame([camera.fov, get_viewport().get_visible_rect().size] if camera != null else [], batch if start_ticks == 0 else 1)
 	if not is_inside_tree() or finished:
 		return
+	gameplay.player.underwater = machine.u8(PLAYER + 0xBE) != 0  # the stage routine writes the water byte every tick (ST36 0x800E74D0)
 	machine.put16(PAD_PRESSED, 0)
+	if stage == "ST54" and machine.u8(CLEAR_SAVE_STEP) == 4 and not busy:
+		await _clear_save(machine)
+		if not is_inside_tree() or finished:
+			return
 	if machine.u16(Session.GAME_BLOCK) == FIELD_RUNNING and mode == FIELD_IDLE:
 		machine.put16(Session.GAME_BLOCK, mode)
 	if grab_view != null:
 		if not gameplay.player.begin_hold(grab_view, {}):
 			machine.put8(PLAYER + 9, 0)
 		grab_view = null
+	_sync_hold(machine)
 	own_request = false
 	if machine.u8(REQUEST) != 0 and not allow_request:
 		machine.put8(REQUEST, 0)
@@ -523,22 +663,32 @@ func _tick(batch := 1) -> void:
 		last_committed = committed
 		gameplay.native_context["native_save_byte14"] = committed
 	_hold_block(machine)
+	_sync_talk_camera(machine)
 	_forward_hits()
 	_bridge_segments()
 	_sync_actors()
+	_sync_hit_points()
+	session.hle.bridge.bodies.clear()
 	_sync_placements()
 	barriers.sync(machine, level, area, gameplay.native_context)
+	_sync_defended(machine)
+	_sync_awards(machine)
+	player_held = not scene_mode and machine.u8(PLAYER + 8) == 3  # state 3 from the control request (GAME 0x800CDDF8) until 0x800CDE4C hands the player back
 	_drain_bridge()
 	_shake()
 	if camera != null:
 		effects.show_batches(built)
 		effects.show_world(built_world, level.global_transform)
 		backdrop.show_bands(strips, session.gte_projection(), camera.fov, get_viewport().get_visible_rect().size)
-		gameplay.sky.set_canvas_backdrop(not strips.is_empty())
+		sky.show_batches(built_sky)
+		var drawn_sky: bool = not strips.is_empty() or built_sky.any(func(list: Array) -> bool: return not list.is_empty())
+		gameplay.sky.set_canvas_backdrop(drawn_sky)
+		gameplay.sky.set_clear_black(not drawn_sky and machine.u32(BACKGROUND_BANDS) == 0 and machine.u8(CLEAR_FRAME) != 0 and stage not in FLUTTER_DECKS)
 	var active: bool = machine.u8(SCENE_ACTIVE) != 0
 	if active and not scene_mode:
 		_begin_scene()
 	elif scene_mode and not active:
+		_sync_player_out()  # the scene's last step can place the player and end the scene in one frame (ST11 0x800F1264..0x800F1298)
 		_end_scene()
 	elif scene_mode:
 		_sync_player_out()
@@ -626,10 +776,20 @@ func _spawn_launcher(id: int, muzzle: Vector3, heading_world: Vector3) -> bool:
 	return true
 
 
+## The port's own Hydro Hose shows the original the same held bit (ST1E 0x800E7AA8 counts idle time only while it is clear).
+func _hold_hose(machine: Machine) -> void:
+	var hose: Node = gameplay.player.hose
+	var spraying: bool = is_instance_valid(hose) and hose.spraying
+	if spraying: machine.put16(PLAYER + 0x13C, machine.u16(PLAYER + 0x13C) | 0x40)
+	elif hose_held: machine.put16(PLAYER + 0x13C, machine.u16(PLAYER + 0x13C) & ~0x40)
+	hose_held = spraying
+
+
 func _hold_weapon() -> void:
-	if holding == 0:
-		return
 	var machine: Machine = session.machine
+	if holding == 0:
+		_hold_hose(machine)
+		return
 	if not Input.is_action_pressed("special") or scene_mode:
 		holding = 0
 		machine.put16(PLAYER + 0x10E, 0)
@@ -744,7 +904,7 @@ func _bridge_segments() -> void:
 			continue
 		var start := level.to_global(Vector3(-segment["start"].x, -segment["start"].y, segment["start"].z) / 256.0)
 		var finish := level.to_global(Vector3(-segment["end"].x, -segment["end"].y, segment["end"].z) / 256.0)
-		var excluded: Array[RID] = []
+		var excluded := hit_points.rids()
 		for view in views.values():
 			if is_instance_valid(view):
 				excluded.append(view.get_rid())
@@ -771,6 +931,14 @@ func _bridge_segments() -> void:
 			body.receive_hit(word & 0xFFF, word & 0xFFFFF000, (finish - start).normalized())
 		machine.put32(int(segment["owner"]) & 0xFFFFFFFF, HIT_FEEDBACK)
 
+func _sync_hit_points() -> void:
+	var bridge = session.hle.bridge; var handled := {}
+	for view in views.values():
+		if is_instance_valid(view) and view.hittable:
+			handled[view.hit_target()] = true
+			handled[view.address] = true
+	hit_points.sync(level, bridge.points if bridge.points_frame == bridge.frame else [], handled)
+
 func _port_camera() -> void:
 	var camera := _view_camera()
 	if scene_mode or camera == null:
@@ -792,10 +960,59 @@ func _examine() -> void:
 		_lift_fields(machine)
 		return
 	var pressed := interact_pending
+	var lifting := lift_pressed
 	interact_pending = false
-	if scene_mode or not pressed or bool(gameplay.dialogue_box.get("active")):
+	lift_pressed = false
+	if scene_mode or bool(gameplay.dialogue_box.get("active")):
 		return
-	machine.call_function(0x800CC2F0, PLAYER, 0)
+	if lifting:
+		_lift_roll(machine)
+	elif pressed:
+		machine.call_function(0x800CC2F0, PLAYER, 0)
+
+func _roll(machine: Machine) -> int:
+	for slot in Session.POOL_SLOTS if stage == "ST0D" else 0:
+		var actor: int = Session.POOL_BASE + slot * Session.POOL_STRIDE
+		if machine.u8(actor) & 2 != 0 and machine.u8(actor + 2) == ROLL_TYPE and machine.u8(actor + 4) == ROLL_CLASS:
+			return actor
+	return 0
+
+func _port_roll() -> Node3D:
+	for node: Node3D in level.find_children("*", "Node3D", true, false):
+		if str(node.get_meta("native_role", "")) == "roll_companion":
+			return node
+	return null
+
+## The lift press on Roll: the original's selection in lift mode (GAME 0x800CC1E0 -> 0x800CC2F0 mode 1, bit 25 of the selection word) with her object standing where the port's follower stands. Her frame takes it at ST0DT 0x800EC0B0.
+func _lift_roll(machine: Machine) -> void:
+	var actor := _roll(machine)
+	var node := _port_roll() if actor != 0 else null
+	if node == null:
+		return
+	var local := level.to_local(node.global_position)
+	machine.put32(actor + 0x10, roundi(-local.x * 256.0 * 65536.0))
+	machine.put32(actor + 0x14, roundi(-local.y * 256.0 * 65536.0))
+	machine.put32(actor + 0x18, roundi(local.z * 256.0 * 65536.0))
+	machine.put8(actor, machine.u8(actor) | 1)
+	machine.put8(PLAYER + 0x50, 0)
+	machine.call_function(0x800CC2F0, PLAYER, 1)
+
+## Her state 2 (+8), entered only from that grab test, is the slap: the original object is drawn for it and the port's follower hidden. Returns the object while it lasts.
+func _sync_slap(machine: Machine) -> int:
+	var actor := _roll(machine)
+	if actor == 0 or machine.u8(actor + 8) != 2:
+		if is_instance_valid(slapping_roll):
+			slapping_roll.process_mode = Node.PROCESS_MODE_INHERIT
+			slapping_roll.visible = true
+		slapping_roll = null
+		return 0
+	slapped = true
+	if slapping_roll == null:
+		slapping_roll = _port_roll()
+		if slapping_roll != null:  # her follow script would show her again every frame
+			slapping_roll.process_mode = Node.PROCESS_MODE_DISABLED
+			slapping_roll.visible = false
+	return actor
 
 ## The original block code reads the player's lift fields: GAME 0x800CFABC takes the pickup from a selection word with bit 25 (and starts the player's lift mode 0x10), 0x800CFB24 holds the block at the hands by the lift frame (+0x9C, 0 to 12), 0x800CF998 reports a throw when the selection word is zero again and a drop when the mode is 0x0E or 0x0F.
 func lift_begin(view: Node3D) -> bool:
@@ -853,6 +1070,7 @@ func _sync_player_in() -> void:
 	machine.put16(PLAYER + LIFE, pickup_life)
 	machine.put16(PLAYER + LIFE + 2, gameplay.player.max_health)
 	machine.put32(ZENNY, pickup_zenny)
+	machine.put8(PLAYER + ARMOR_LEVEL, ARMOR_LEVELS[clampi(gameplay.player.worn("armor"), 0, 7)])
 	var local := level.to_local(gameplay.player.global_position)
 	machine.put32(PLAYER + 0x10, roundi(-local.x * 256.0 * 65536.0))
 	machine.put32(PLAYER + 0x14, roundi(-local.y * 256.0 * 65536.0))
@@ -874,7 +1092,7 @@ func _sync_player_out() -> void:
 	gameplay.player.global_position = level.to_global(point)
 	gameplay.player.player_model.rotation.y = -float(machine.s16(PLAYER + 0x2A) & 4095) * TAU / 4096.0
 
-func _grab(actor: int, reach: int, _mode: int) -> int:
+func _grab(actor: int, reach: int, mode: int) -> int:
 	var machine: Machine = session.machine
 	var view = views.get(actor)
 	if view == null or not is_instance_valid(view) or gameplay.player.holder != null:
@@ -883,11 +1101,35 @@ func _grab(actor: int, reach: int, _mode: int) -> int:
 		if absi(machine.s16(actor + offset) - machine.s16(PLAYER + offset)) > reach:
 			return 0
 	grab_view = view
+	hold_counting = false
+	hold_escaped = false
 	machine.put8(PLAYER + 9, 0x11)
+	machine.put16(PLAYER + 0xA, 0 if mode != 0 else 3)
 	return 1
 
-func _hold_ended(_holder: Node3D, _escaped: bool) -> void:
+## Runs on the frame's thread, so the player node is only touched in _sync_hold.
+func _hold(counter: int) -> int:
+	if hold_escaped:
+		hold_escaped = false
+		if counter != 0: session.machine.put16(counter, 0)
+		return 1
+	hold_counting = hold_counting or counter != 0 and session.machine.s16(counter) > 0
+	return 0
+
+## The enemy moves the player on from the seizing clip (substate, +0xA) and starts the struggle by handing its counter to GAME 0x800D008C.
+func _sync_hold(machine: Machine) -> void:
+	var player: Node3D = gameplay.player
+	if player.holder == null: return
+	if not hold_gripped and machine.u8(PLAYER + 0xA) != 0:
+		hold_gripped = true
+		player.hold_grip()
+	if hold_counting and not player.hold_armed: player.hold_arm()
+
+func _hold_ended(_holder: Node3D, escaped: bool) -> void:
 	hold_released = true
+	hold_escaped = escaped
+	hold_counting = false
+	hold_gripped = false
 
 func _forward_hits() -> void:
 	var machine: Machine = session.machine
@@ -913,11 +1155,24 @@ func _forward_hits() -> void:
 	gameplay.player.take_hit(damage, (first | second) & 0xFFFFF000, gameplay.player.global_position - source)
 
 func _sync_flags_in() -> void:
+	var wanted := int(gameplay.native_context.get("native_save_byte16", 0))
+	if wanted != difficulty:
+		difficulty = wanted
+		session.set_difficulty(wanted)
 	for key: String in COUNTERS:
 		var value := int(gameplay.native_context.get(key, 0))
 		if value != int(counter_shadow.get(key, 0)):
 			session.machine.put16(COUNTERS[key], value)
 			counter_shadow[key] = value
+	if stage in RACE_STAGES:
+		var rankings: Array = gameplay.native_context.get("native_rankings", [])
+		if rankings.size() == 9 and rankings != rankings_shadow:
+			_write_rankings(rankings)
+			rankings_shadow = rankings.duplicate(true)
+	var diary: Array = gameplay.native_context.get("native_diary", [])
+	if diary != diary_shadow:
+		diary_shadow = diary.duplicate()
+		for slot in DIARY_SLOTS: session.machine.put8(DIARY + slot, int(diary[slot]) if slot < diary.size() else 0xFF)
 	var flags: Dictionary = gameplay.native_context.get("event_flags", {})
 	var seen := {}
 	for key in flags:
@@ -940,12 +1195,34 @@ func _set_runner_flag(id: int, value: bool) -> void:
 		session.clear_flag(id)
 		flags_shadow[id >> 3] &= ~(1 << (id & 7))
 
+func _read_rankings() -> Array:
+	var machine: Machine = session.machine
+	return range(9).map(func(place: int) -> Array:
+		var entry := RANKINGS + place * 12
+		return [machine.u16(entry), machine.u16(entry + 2), machine.u16(entry + 4), machine.u16(entry + 6), machine.s32(entry + 8)])
+
+
+func _write_rankings(rankings: Array) -> void:
+	for place in rankings.size():
+		for letter in 4: session.machine.put16(RANKINGS + place * 12 + letter * 2, int(rankings[place][letter]))
+		session.machine.put32(RANKINGS + place * 12 + 8, int(rankings[place][4]))
+
+
 func _sync_flags_out() -> void:
+	var level_now: int = session.machine.u8(Session.DIFFICULTY_BYTE)
+	if level_now != difficulty:
+		difficulty = level_now
+		gameplay.native_context["native_save_byte16"] = level_now  # a passed license exam raises it (ST0B 0x800E79D0, ST1B 0x800E7684)
 	for key: String in COUNTERS:
 		var value: int = session.machine.u16(COUNTERS[key])
 		if value != int(counter_shadow.get(key, 0)):
 			counter_shadow[key] = value
 			gameplay.native_context[key] = value
+	if stage in RACE_STAGES:
+		var rankings := _read_rankings()
+		if rankings != rankings_shadow:
+			rankings_shadow = rankings
+			gameplay.native_context["native_rankings"] = rankings.duplicate(true)
 	var now: PackedByteArray = session.read_flags()
 	if now == flags_shadow:
 		return
@@ -961,6 +1238,14 @@ func _sync_flags_out() -> void:
 				flags[id] = now[index] & (1 << bit) != 0
 	gameplay.native_context["event_flags"] = flags
 	flags_shadow = now
+	var diary := []
+	for slot in DIARY_SLOTS:
+		var entry: int = session.machine.u8(DIARY + slot)
+		if entry == 0xFF: break
+		diary.append(entry)
+	if diary != diary_shadow:
+		diary_shadow = diary
+		gameplay.native_context["native_diary"] = diary.duplicate()
 
 ## Placements with several runtime states (the Pokte houses: the rebuild handler and the Krabbe fight write the state byte): the port shows the state's model and collision, and mirrors it into the context key the door and floor predicates read.
 func _sync_placements() -> void:
@@ -970,6 +1255,9 @@ func _sync_placements() -> void:
 		return
 	for entry: Dictionary in gameplay.areas[_area_slot()].get("placement_variants", []):
 		if not entry.has("state_key"):
+			# A one-way change without a saved state (ST1E area 1: the explosion breaks the door, 0x800EABE4).
+			if str(entry.get("runtime", "")) == "fire mission explosion" and machine.u8(table + 4 + int(entry["placement"]) * 8 + 3) & 3 == int(entry["variant"]):
+				RoomVariants.apply_runtime(level, str(entry["base_node"]))
 			continue
 		var key := str(entry["state_key"])
 		var state := machine.u8(table + 4 + int(entry["placement"]) * 8 + 3) & 3
@@ -979,6 +1267,14 @@ func _sync_placements() -> void:
 		gameplay.native_context[key] = state
 		if RoomVariants.set_state(level, str(entry["base_node"]), state):
 			NativeFloor.replace_placement(level, Props._read_manifest("res://assets/levels/%s/manifest.json" % stage)["native_floor_collision"], area, int(entry["placement"]), gameplay.native_context)
+	# SLES 0x80038EF4 sets bit 4 of a placement: its shut door makes way for the leaves the original code swings.
+	for rule: Dictionary in gameplay.areas[_area_slot()].get("placement_streams", []):
+		var place := int(rule["placement"]); var key := "%d:%d" % [area, place]
+		var open := machine.u8(table + 4 + place * 8 + 3) & 4 != 0
+		if stream_states.get(key, false) != open:
+			for mesh: Node in level.find_children("placement_%03d_*" % place, "MeshInstance3D", true, false):
+				NativeMaterial.set_stream_open(mesh.get_parent(), str(mesh.name), open)
+		stream_states[key] = open
 
 func _area_slot() -> int:
 	for slot in gameplay.areas.size():
@@ -987,19 +1283,22 @@ func _area_slot() -> int:
 	return 0
 
 func _sync_actors() -> void:
+	if requested_area >= 0:
+		return  # the streamed room is already the new one while the objects are still the old area's: drawn now they would stand displaced through its walls
 	var machine: Machine = session.machine
 	var live := {}
 	# The port only owns its classes outside scenes: a scene's actors (Bluecher, Barrel, Roll) are the original's own spawns and the port has no copy of them yet.
 	var in_scene := scene_mode or machine.u8(SCENE_ACTIVE) != 0
 	var bodies := session.solid_bodies()
+	var slapping := _sync_slap(machine)
 	for actor: int in session.actor_slots() + session.effect_slots():
 		var passive := actor >= Session.EFFECT_BASE
-		if not in_scene and port_classes.has(float(machine.u8(actor + 4))):
+		if not in_scene and actor != slapping and port_classes.has(float(machine.u8(actor + 4))):
 			if not passive:
 				machine.put8(actor, machine.u8(actor) & 0xFE)
 			continue
 		var index := _model_index(actor)
-		if index < 0 or DOORS.has(machine.u32(bank_address(index >= SUB_KEY) + 4 + (index & SUB_KEY - 1) * 16) & 0xFFFF):
+		if index < 0 or not in_scene and DOORS.has(machine.u32(bank_address(index >= SUB_KEY) + 4 + (index & SUB_KEY - 1) * 16) & 0xFFFF):  # the port swings its own doors; a scene swings the original ones
 			continue
 		live[actor] = true
 		var view = views.get(actor)
@@ -1014,7 +1313,12 @@ func _sync_actors() -> void:
 		view.body_kind = int(body[0])
 		view.body_param = int(body[1])
 		view.sync()
+	var gauged := gauge_actors(machine)
 	for actor in views.keys():
+		if actor in gauged and is_instance_valid(views[actor]):
+			# The original skips drawing a living object for some frames (ST17 carrier, two frames after its gauge); its gauge stays bound.
+			views[actor].visible = live.has(actor)
+			if machine.u8(actor) & 1 == 1: continue
 		if not live.has(actor):
 			if is_instance_valid(views[actor]):
 				views[actor].queue_free()
@@ -1026,7 +1330,10 @@ func bank_address(sub := false) -> int:
 		return int(manifest["bank1"]["address"])
 	var address := int(session.manifest["stages"][stage]["models"]["address"])
 	var head: int = session.machine.u32(address)
-	return address + (head & 0x3FFFFFFF if head & 0x80000000 != 0 else 0)
+	while head & 0xC0000000 != 0:
+		address += head & 0x3FFFFFFF
+		head = session.machine.u32(address)
+	return address
 
 ## The model an object's mesh pointer belongs to: its index in the stage's table, plus SUB_KEY when the pointer lies in the sub-stage bank (original code addresses that bank directly, whichever bank the model pointer scratch word names), -1 when it is no model.
 func _model_index(actor: int) -> int:
@@ -1072,9 +1379,29 @@ func _create_view(actor: int, key: int, passive: bool) -> Node3D:
 		return null
 	view.model_index = key
 	view.passive = passive
+	view.bodies = session.hle.bridge.bodies
 	if lift_classes.has(float(machine.u8(actor + 4))):
 		view.make_lift(self)
 	return view
+
+func gauge_actors(machine: Machine) -> Array:
+	return range(3).filter(func(slot: int) -> bool: return machine.u8(GAUGES + slot * 0x1C) != 0).map(func(slot: int) -> int: return machine.u32(GAUGES + slot * 0x1C + 0x18))
+
+## The gauge of the object the player has to protect (GAME 0x800BBF98 registers it as kind 4 in one of the three gauge slots): the actor's class, health and full health.
+func _sync_defended(machine: Machine) -> void:
+	defended = []
+	for slot in 3:
+		var gauge := GAUGES + slot * 0x1C
+		if machine.u8(gauge) == 0 or machine.u8(gauge + 1) != GAUGE_DEFENDED: continue
+		var actor := machine.u32(gauge + 0x18)
+		defended = [machine.u8(actor + 4), machine.s16(actor + 0x70), machine.s16(actor + 0x72)]
+		return
+
+## What the achievements read from the original's memory: the gold statue's health and full health (ST3C) and the circuit's first place time (ST59, ST5A, ST5B).
+func _sync_awards(machine: Machine) -> void:
+	var record := machine.u32(STATUE_RECORD) if stage == "ST3C" else 0; var actor := record - 0xBC
+	statue = [machine.s16(actor + 0x70), machine.s16(actor + 0x72)] if record != 0 and machine.u8(actor + 4) == 0x50 and machine.u8(actor + 5) == 0 else []
+	first_place = machine.u32(FIRST_PLACE + (machine.u8(Session.STAGE_BYTE) - 0x59) * 0x24) if stage in ["ST59", "ST5A", "ST5B"] else 0
 
 func _drain_bridge() -> void:
 	var bridge = session.hle.bridge
@@ -1093,6 +1420,7 @@ func _drain_bridge() -> void:
 			"xa_fade": _fade_xa(int(event[1]))
 			"boss": _bind_boss(int(event[1]) & 0xFFFFFFFF, int(event[3]), int(event[4]) & 0xFFFFFF)
 			"bank": _bank_loaded(event[1])
+			"stream": _play_xa(int(event[1]))
 
 func _sound(event: Array) -> void:
 	if event[5]:
@@ -1115,16 +1443,89 @@ func _fade_xa(speed: int) -> void:
 		tween.tween_callback(voice.stop)
 
 func _close_window(window: int) -> void:
+	if is_instance_valid(race_clock) and window in [race_clock_window, -1]: race_clock.queue_free()
 	closing.append(window)
 
+## The snow and the tiled mist are drawn by the port's weather (its manifest names their handlers) and the barrier shimmer by runner_barriers.gd.
+func _leave_out_port_effects() -> void:
+	var handlers := {barriers.DRAW.get(stage, 0): true}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(WEATHER))
+	var weather: Dictionary = parsed if parsed is Dictionary else {}
+	var bound: Dictionary = weather.get("stages", {}).get(stage, {})
+	for records: Array in bound.get("areas", {}).values():
+		for record: Dictionary in records:
+			handlers[str(record["profile"]["update"]).hex_to_int()] = true
+	for records: Array in bound.get("fields", {}).values():
+		for record: Dictionary in records:
+			handlers[str(weather["profiles"][record["profile_id"]]["source"]["renderer"]).hex_to_int()] = true
+	for address: int in handlers:
+		session.leave_out(address)
+
+## Gives a conversation of the original code the port's talk camera, which the camera command (FB 15) and the player's visibility command (FB 2C) of its messages drive.
+func _sync_talk_camera(machine: Machine) -> void:
+	var state := machine.u32(TALK_CAMERA + 4)
+	if is_instance_valid(talk_camera):
+		if state != TALK_HELD and not talk_camera.returning: _return_talk_camera(state == 0 or state == 0x202)
+		return
+	var target := machine.u32(TALK_CAMERA + 0xE0)
+	if state != TALK_HELD or target == 0 or scene_mode or is_instance_valid(gameplay.data_talk_camera): return
+	var point := Node3D.new()
+	level.add_child(point)
+	point.position = Vector3(-machine.s16(target + 2), -machine.s16(target + 6), machine.s16(target + 10)) / 256.0
+	talk_camera = preload("res://scripts/world/actors/native_talk_camera.gd").new()
+	gameplay.add_child(talk_camera)
+	talk_camera.configure(gameplay.player, point)
+	talk_camera.tree_exiting.connect(point.queue_free)
+	gameplay.data_talk_camera = talk_camera
+
+func _return_talk_camera(cancelled: bool) -> void:
+	var used := talk_camera
+	used.begin_return(cancelled)
+	await used.wait_until_ready()
+	if not is_instance_valid(used): return
+	used.finish()
+	if is_instance_valid(gameplay) and gameplay.data_talk_camera == used: gameplay.data_talk_camera = null
+	if talk_camera == used: talk_camera = null
+
 func _message(window: int, bank: int, index: int) -> void:
+	var record := WINDOWS + window * 128
+	if stage in RACE_STAGES and _show_race_clock(window, index, record): return
+	gameplay.native_context["native_message_time"] = session.machine.s32(record + 0x64)
+	gameplay.native_context["native_message_number"] = session.machine.s32(record + 0x68)
 	while bool(gameplay.dialogue_box.get("active")):
 		await get_tree().physics_frame
 	if gameplay.event_script.can_play_bound_message(stage, "0x%08X" % (bank & 0xFFFFFFFF), index):
 		await gameplay.event_script.play_bound_message(stage, "0x%08X" % (bank & 0xFFFFFFFF), index, "runner", null, window)
+		if gameplay.event_script.service_menu >= 0: await _data_menu("0x%08X" % (bank & 0xFFFFFFFF), gameplay.event_script.service_menu)
 	else:
 		push_error("Runner: message %d of bank 0x%08X has no page" % [index, bank & 0xFFFFFFFF])
+	var name: Array = gameplay.dialogue_box.entered_name
+	if not name.is_empty():
+		for letter in 3: session.machine.put16(RANKINGS + int(name[0]) * 12 + letter * 2, int(name[letter + 1]))
+		session.machine.put16(RANKINGS + int(name[0]) * 12 + 6, 0xFF)
+		gameplay.dialogue_box.entered_name = []
 	closing.append(window)
+
+## The greeting of an original Data (class 1 of the NPC pool) hands over to the save-point menu, which the port runs; Data waits for its window, the player stands still.
+func _data_menu(bank: String, menu: int) -> void:
+	var data: Node3D
+	for actor: int in session.actor_slots():
+		if session.machine.u8(actor + 4) == 1 and is_instance_valid(views.get(actor)): data = views[actor]
+	var moving: bool = gameplay.player.is_physics_processing(); gameplay.player.set_physics_process(false)
+	await gameplay._run_data_menu(data, stage, bank, "runner", menu + 3)
+	if is_instance_valid(gameplay): gameplay.player.set_physics_process(moving)
+
+## Message 20 of a circuit is not a text to read but the running clock: its window stays up beside the race until the stage closes it.
+func _show_race_clock(window: int, index: int, record: int) -> bool:
+	gameplay.event_script.prepare_stage(stage)
+	var commands: Array = gameplay.event_script.entries[stage].get(index, {}).get("native_commands", [])
+	if commands.is_empty() or str(commands[-1]["opcode"]) != "0x2B" or str(commands[-2]["opcode"]) != "0x23": return false
+	if is_instance_valid(race_clock): race_clock.queue_free()
+	race_clock = preload("res://scripts/ui/hud/race_clock.gd").new()
+	gameplay.get_node("HUD").add_child(race_clock)
+	race_clock.configure(gameplay.dialogue_box, commands.filter(func(command: Dictionary) -> bool: return str(command["opcode"]) == "0x06")[0]["arguments"], func() -> String: return gameplay.event_script.race_time(session.machine.s32(record + 0x64), true))
+	race_clock_window = window
+	return true
 
 func _bind_boss(actor: int, shift: int, color: int) -> void:
 	var view = views.get(actor)
@@ -1141,6 +1542,7 @@ func _begin_scene() -> void:
 	gameplay.player.velocity = Vector3.ZERO
 	gameplay.player.set_physics_process(false)
 	gameplay.set_scene_presentation(true)
+	preload("res://scripts/world/flutter/flutter_dock.gd").scene_began(gameplay, self, session.machine.u8(SCENE_ACTIVE + 1))
 	_begin_scene_camera()
 	if PlayerScene.available(stage):
 		player_scene = PlayerScene.new()
@@ -1189,14 +1591,15 @@ func _apply_camera() -> void:
 func _change_area(runner_area: int) -> void:
 	busy = true
 	keyframes.clear()
-	session.apply_area_bank(runner_area)  # areas the original code enters itself (scene requests) still follow the sub-stage archive rule
 	var machine: Machine = session.machine
 	var scene_after := scene_mode
 	var raw := [machine.s16(PLAYER + 0x12), machine.s16(PLAYER + 0x16), machine.s16(PLAYER + 0x1A), machine.s16(PLAYER + 0x2A) & 4095]
 	var was_loading: bool = gameplay.loading
 	area = runner_area
 	gameplay.audio.hold_music = true
+	Props.original_area_change = true
 	await gameplay.native_scene_area(runner_area, raw, raw[3])
+	Props.original_area_change = false
 	gameplay.audio.hold_music = false
 	busy = false
 	gameplay.loading = was_loading or scene_after
@@ -1214,6 +1617,18 @@ func _begin_scene_camera() -> void:
 	scene_camera.fov = rad_to_deg(2.0 * atan(120.0 / 384.0))
 	level.add_child(scene_camera)
 	scene_camera.make_current()
+
+func _clear_save(machine: Machine) -> void:
+	busy = true
+	var menu_host: Node = gameplay.get_parent()
+	while menu_host != null and not menu_host.has_method("open_clear_save_menu"):
+		menu_host = menu_host.get_parent()
+	_sync_flags_out()
+	if menu_host != null:
+		await menu_host.open_clear_save_menu()
+	if is_inside_tree():
+		machine.put32(CLEAR_SAVE_STEP, 1)
+	busy = false
 
 ## The original's own exit to the title: its wipe is already running (bridge transition event), the port then leaves the session for the title screen.
 func _return_to_title() -> void:
@@ -1275,7 +1690,7 @@ func playback_resync() -> void:
 	await gameplay.play_voice(stage, id)
 	var voice: AudioStreamPlayer = gameplay.voice
 	if id != voice_id or not is_instance_valid(voice) or voice.stream == null: return
-	var position := float(session.frame_count - voice_start) / NATIVE_HZ
+	var position := float(session.frame_count - voice_start) / (NATIVE_HZ * Engine.time_scale)
 	if position >= voice.stream.get_length(): voice.stop()
 	else: voice.seek(position)
 func _quiet() -> bool:
@@ -1283,9 +1698,9 @@ func _quiet() -> bool:
 	return not (busy or finished or opening) and bridge.windows.is_empty() and bridge.log.is_empty() and closing.is_empty() and not bool(gameplay.dialogue_box.get("active")) and gameplay.transition_overlay.is_idle() and not gameplay.voice_loading and requested_area < 0 and pending_area < 0 and arrival_hold == 0 and grab_view == null and start_ticks == 0 and pending_shots.is_empty()
 func _keyframe() -> void:
 	var context: Dictionary = gameplay.native_context; var values := {}
-	for key: String in ["native_save_byte14", "native_save_byte15"] + COUNTERS.keys(): values[key] = context.get(key, null)
+	for key: String in ["native_save_byte14", "native_save_byte15", "native_diary", "native_rankings"] + COUNTERS.keys(): values[key] = context.get(key, null)
 	var overlay = gameplay.transition_overlay
-	keyframes.append({"session": session.keyframe(), "frame_count": session.frame_count, "camera_state": camera_state.duplicate(), "flags_shadow": flags_shadow.duplicate(), "counter_shadow": counter_shadow.duplicate(), "placements": placement_states.duplicate(), "last_story": last_story, "last_committed": last_committed, "shake": shake, "pickup": [pickup_life, pickup_zenny], "context": values, "flags": (context.get("event_flags", {}) as Dictionary).duplicate(), "player": [gameplay.player.health, gameplay.player.zenny], "voice": [voice_id, voice_start], "area": area, "drawn": [built, built_world, strips], "covered": overlay.is_covered(), "additive": overlay.effect != null and bool(overlay.effect.get_shader_parameter("additive"))})
+	keyframes.append({"session": session.keyframe(), "frame_count": session.frame_count, "camera_state": camera_state.duplicate(), "flags_shadow": flags_shadow.duplicate(), "counter_shadow": counter_shadow.duplicate(), "placements": placement_states.duplicate(), "last_story": last_story, "last_committed": last_committed, "shake": shake, "pickup": [pickup_life, pickup_zenny], "context": values, "flags": (context.get("event_flags", {}) as Dictionary).duplicate(), "player": [gameplay.player.health, gameplay.player.zenny], "voice": [voice_id, voice_start], "area": area, "drawn": [built, built_world, strips, built_sky], "covered": overlay.is_covered(), "additive": overlay.effect != null and overlay.effect.get_shader_parameter("additive") == true})
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()
 func _restore_keyframe(frame: Dictionary) -> void:
 	session.restore(frame["session"])
@@ -1297,7 +1712,7 @@ func _restore_keyframe(frame: Dictionary) -> void:
 		else: context[key] = frame["context"][key]
 	context["event_flags"] = frame["flags"].duplicate()
 	gameplay.player.health = frame["player"][0]; gameplay.player.zenny = frame["player"][1]
-	built = frame["drawn"][0]; built_world = frame["drawn"][1]; strips = frame["drawn"][2]
+	built = frame["drawn"][0]; built_world = frame["drawn"][1]; strips = frame["drawn"][2]; built_sky = frame["drawn"][3]
 	start_ticks = 0; interact_pending = false; elapsed = 0.0; last_wall = 0
 	for view in views.values():
 		if is_instance_valid(view): view.control = -1
@@ -1318,5 +1733,6 @@ func _restore_keyframe(frame: Dictionary) -> void:
 		effects.show_batches(built)
 		effects.show_world(built_world, level.global_transform)
 		backdrop.show_bands(strips, session.gte_projection(), camera.fov, get_viewport().get_visible_rect().size)
+		sky.show_batches(built_sky)
 	if bool(frame["covered"]): gameplay.transition_overlay.hold(bool(frame["additive"]))
 	elif gameplay.transition_overlay.visible: gameplay.transition_overlay.clear()

@@ -2,11 +2,17 @@ extends "res://scripts/runner/hle_bios.gd"
 ## Engine services of the original game implemented against the port; every h_XXXXXXXX method replaces the original function at that address.
 
 const Bridge := preload("res://scripts/runner/runner_bridge.gd")
+const Tube := preload("res://scripts/runner/runner_tube.gd")
 
 var gte
 var bridge := Bridge.new()
 var frame := 0
 var fades: Array = []
+
+
+## ST52 0x800ED688: the overlay's tube wall (installed by RunnerSession.open, the address means something else in other stages).
+func tube_wall() -> void:
+	Tube.draw(machine)
 
 
 ## GAME 0x800C3CB4: the original player update runs while a scene drives the player; otherwise the port's player controller stays authoritative.
@@ -83,7 +89,7 @@ func tick() -> void:
 			pending.append(fade)
 	fades = pending
 	machine.put32(0x80078DC8, machine.s32(0x80078DC8) & ~1)
-	machine.put16(0x80078DBA, machine.u16(0x80078DBA) & ~1)
+	machine.put16(0x80078DBA, machine.u16(0x80078DBA) & ~1 | int(bridge.stream_active))
 
 
 ## GAME 0x800B0314: the original render submission; the port draws the world.
@@ -165,9 +171,9 @@ func h_800CFF88() -> void:
 	R[2] = int(bridge.grab_handler.call(R[4] & 0xFFFFFFFF, R[5], R[6])) if bridge.grab_handler.is_valid() else 0
 
 
-## GAME 0x800D008C: the per-tick hold update (position copy, mash counter, health drain); the port's hold runs it.
+## GAME 0x800D008C(actor, counter, marker): the per-tick hold update (position copy, mash counter); the port's hold runs it. A counter means the player may struggle now; returns 1 on the tick he has freed himself.
 func h_800D008C() -> void:
-	pass
+	R[2] = int(bridge.hold_handler.call(R[5] & 0xFFFFFFFF)) if bridge.hold_handler.is_valid() else 0
 
 
 ## GAME 0x800C0B0C(scene): starts a scene unless the port plays that scene from its own contract.
@@ -176,12 +182,20 @@ func h_800C0B0C() -> void:
 		machine.run_original(0x800C0B0C)
 
 
+## GAME 0x800C0B78(scene): the start itself; the shop and development flags (0x6FF, 0x6FD) reach it without 0x800C0B0C.
+func h_800C0B78() -> void:
+	if not bridge.blocked_scenes.has(R[4]):
+		machine.run_original(0x800C0B78)
+
+
 ## SLES 0x800427A0(start, kind, end, second_kind, owner, flags, hit_word): registers an attack segment; the host also tests it against the port's enemies.
 func h_800427A0() -> void:
 	var start := R[4]
 	var finish := R[6]
 	var stack := R[29]
-	bridge.segments.append({"owner": machine.u32(stack + 0x10), "start": Vector3i(machine.s16(start), machine.s16(start + 2), machine.s16(start + 4)), "end": Vector3i(machine.s16(finish), machine.s16(finish + 2), machine.s16(finish + 4)), "kind": R[5] & 0xFFFF, "flags": machine.u32(stack + 0x14), "word": machine.u32(stack + 0x18)})
+	var begin := Vector3i(machine.s16(start), machine.s16(start + 2), machine.s16(start + 4)); var end := Vector3i(machine.s16(finish), machine.s16(finish + 2), machine.s16(finish + 4))
+	bridge.body(machine.u32(stack + 0x10), machine.u32(stack + 0x14), maxi(R[5] & 0x1FF, R[7] & 0x1FF), begin, end)
+	bridge.segments.append({"owner": machine.u32(stack + 0x10), "start": begin, "end": end, "kind": R[5] & 0xFFFF, "flags": machine.u32(stack + 0x14), "word": machine.u32(stack + 0x18)})
 	machine.run_original(0x800427A0)
 
 
@@ -190,6 +204,7 @@ func h_80042704() -> void:
 	var start := R[4]
 	var finish := R[5]
 	var begin := Vector3i(machine.s16(start), machine.s16(start + 2), machine.s16(start + 4))
+	bridge.body(finish, R[6], R[6], begin, begin)
 	bridge.segments.append({"owner": finish, "start": begin, "end": Vector3i(machine.s16(finish + 4), begin.y, machine.s16(finish + 6)) if machine.s32(finish + 4) != 0 else begin, "kind": 0, "flags": 0, "word": R[7]})
 	machine.run_original(0x80042704)
 

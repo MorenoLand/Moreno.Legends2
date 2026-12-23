@@ -3,12 +3,21 @@ signal source_call_started(stage: String, address: String, message_index: int)
 signal source_call_finished(stage: String, address: String, message_index: int)
 signal native_command_requested(stage: String, message_index: int, opcode: int, arguments: Array, source_command: Dictionary, source_actor: Node3D)
 signal native_context_changed(stage: String, context: Dictionary)
+# Ranking names (FB 49, FB 4A): the 44 letters at SLES 0x8006B9A4 as glyph codes, each drawn centred in a 12-pixel cell (marker CELL); NAME_LETTER + n stands for letter n of the name being entered.
+const NAME_CODES := [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 16, 19, 79, 91, 76]
+const NAME_GLYPHS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'!?\uE010:-. "
+const CELL := "\uE0DF"
+const NAME_LETTER := 0xE0E0
+# FB 2E moves the pen: marker PEN and a character PEN_ZERO + pixels.
+const PEN := "\uE0DE"
+const PEN_ZERO := 0xE200
 var dialogue: Control
 var banks: Dictionary = {}
 var entries: Dictionary = {}
 var native_context: Dictionary = {}
 var active_program_stage := ""
 var active_program_index := -1
+var service_menu := -1  # the save-point menu message the last program handed over to, or -1
 var active_source_actor: Node3D
 var active_page_commands: Array = []
 var active_tail_commands: Array[Dictionary] = []
@@ -56,9 +65,9 @@ func prepare_stage_async(stage: String) -> bool:
 	var holder := {}
 	if OS.has_feature("nothreads"): _parse_bank(path, holder)
 	else:
-		var task := WorkerThreadPool.add_task(_parse_bank.bind(path, holder))
+		var task := AssetStore.add_task(_parse_bank.bind(path, holder))
 		while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
-		WorkerThreadPool.wait_for_task_completion(task)
+		AssetStore.wait_task(task)
 	if catalog["banks"].has(stage): return true
 	if not holder.get("bank") is Dictionary: catalog["missing"][stage] = true; return false
 	catalog["banks"][stage] = holder["bank"]; catalog["entries"][stage] = holder["indexed"]; return true
@@ -127,12 +136,18 @@ func _present_entry(stage: String, index: int, source_address: String, source_ac
 	prepare_stage(stage)
 	if dialogue == null or not entries.has(stage) or not entries[stage].has(index) or bool(dialogue.get("active")): return false
 	if source_address != "": source_call_started.emit(stage, source_address, index)
-	active_program_stage = stage; active_program_index = index; active_source_actor = source_actor; active_window_state = {"window": window, "flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}; var program_index := index; var program_offset := -1; var continuation := false; var choice_cancelled := false
+	service_menu = -1; active_program_stage = stage; active_program_index = index; active_source_actor = source_actor; active_window_state = {"window": window, "flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}; var program_index := index; var program_offset := -1; var continuation := false; var choice_cancelled := false
 	for _step in range(128):
 		var resolved := _resolve_program(stage, program_index, active_window_state, program_offset)
 		if not bool(resolved.get("supported", false)):
 			if continuation and dialogue.has_method("finish_native_message"): dialogue.finish_native_message()
 			push_error("Native message %s:%02X has an unresolved native command path" % [stage, index]); active_program_stage = ""; active_program_index = -1; active_source_actor = null; active_page_commands.clear(); active_tail_commands.clear(); active_window_state.clear(); return false
+		service_menu = int(resolved.get("service_menu", -1))
+		if resolved.has("open_message"):
+			if continuation and dialogue.has_method("finish_native_message"): dialogue.finish_native_message()
+			var outer_state := active_window_state.duplicate(true)
+			if not await _present_entry(stage, int(resolved["open_message"]), "", source_actor, window) or not is_inside_tree(): return false
+			active_program_stage = stage; active_source_actor = source_actor; active_window_state = outer_state; program_index = int(resolved["resume_index"]); program_offset = int(resolved["resume_offset"]); continuation = false; continue
 		var pages: Array = resolved.get("pages", []); var has_text := false
 		for page: String in pages:
 			if not page.strip_edges().is_empty(): has_text = true; break
@@ -156,7 +171,7 @@ func _on_native_page_started(stage: String, index: int, page_index: int) -> void
 	if stage != active_program_stage or index != active_program_index or page_index < 0: return
 	if page_index > active_page_commands.size(): return
 	var commands: Array = active_tail_commands if page_index == active_page_commands.size() else active_page_commands[page_index]
-	var flags_changed := false
+	var flags_changed := false; var after_voice := false
 	for command: Dictionary in commands:
 		var opcode := int(command["opcode"]); var arguments: Array = command.get("arguments", [])
 		if opcode in [0x26, 0x27] and arguments.size() == 2 and native_context.get("event_flags", null) is Dictionary:
@@ -166,6 +181,8 @@ func _on_native_page_started(stage: String, index: int, page_index: int) -> void
 			flags_changed = true
 		var source_command: Dictionary = command.get("source_command", {}).duplicate(true)
 		if command.has("native_context_mutation"): source_command["native_context_mutation"] = command["native_context_mutation"]
+		if opcode == 0x1B: after_voice = true
+		elif opcode == 0x1A: source_command["after_voice"] = after_voice
 		native_command_requested.emit(stage, index, opcode, arguments, source_command, active_source_actor)
 	if flags_changed: native_context_changed.emit(stage, native_context)
 func _resolved_displayable(resolved: Dictionary) -> bool:
@@ -177,7 +194,7 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 	if window_state.is_empty(): window_state = {"flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}
 	prepare_stage(stage)
 	if not entries.has(stage): return {"supported": false}
-	var pages: Array[String] = []; var page_speeds: Array[Array] = []; var page_wait_updates: Array[int] = []; var page_choices: Array[Dictionary] = []; var page_commands: Array = []; var current_page_commands: Array[Dictionary] = []; var tail_commands: Array[Dictionary] = []; var visited := {}; var simulated_context: Dictionary = native_context.duplicate(true); var message_index := initial_index; var start_offset := initial_offset; var page_text := ""; var page_speed := int(window_state.get("text_speed", 2)); var page_speed_counts: Array[int] = []; var choice_text_offsets := {}; var nested_windows := {}
+	var service := -1; var pages: Array[String] = []; var page_speeds: Array[Array] = []; var page_wait_updates: Array[int] = []; var page_choices: Array[Dictionary] = []; var page_commands: Array = []; var current_page_commands: Array[Dictionary] = []; var tail_commands: Array[Dictionary] = []; var visited := {}; var simulated_context: Dictionary = native_context.duplicate(true); var message_index := initial_index; var start_offset := initial_offset; var page_text := ""; var page_speed := int(window_state.get("text_speed", 2)); var page_speed_counts: Array[int] = []; var choice_text_offsets := {}; var nested_windows := {}
 	for _step in range(128):
 		if visited.has(message_index) or not entries[stage].has(message_index): return {"supported": false}
 		visited[message_index] = true; var entry: Dictionary = entries[stage][message_index]; var trace: Dictionary = entry.get("program_trace", {}); var runs: Array = entry.get("text_runs", trace.get("text_runs", entry.get("text_blocks", trace.get("display_text_runs", [])))); var commands: Array = entry.get("native_commands", trace.get("commands", [])); var events: Array[Dictionary] = []; var order := 0
@@ -191,6 +208,8 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 		for command: Dictionary in commands:
 			events.append({"kind": "command", "offset": _integer(command.get("file_offset", command.get("relative_offset", order)), order), "order": order, "command": command}); order += 1
 		if commands.is_empty() and runs.is_empty():
+			# A choice may lead to an empty message ("Never mind"): the program just ends.
+			if initial_offset >= 0 and not _has_displayable_text(entry): tail_commands = current_page_commands; return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
 			if not _has_displayable_text(entry) and page_text.strip_edges().is_empty() and pages.is_empty() and current_page_commands.is_empty(): return {"supported": false}
 			var fallback_text := str(entry.get("text", "")) if _has_displayable_text(entry) else ""; page_text += fallback_text; _append_speed(page_speed_counts, fallback_text, page_speed)
 			if not page_text.strip_edges().is_empty(): pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(0); page_choices.append({}); page_commands.append(current_page_commands)
@@ -251,7 +270,9 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 				0x1D:
 					if not arguments.is_empty(): return {"supported": false}
 					window_state["flags"] = int(window_state.get("flags", 0)) & ~0x10000; current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
-				0x19:
+				0x1C:
+					window_state["flags"] = int(window_state.get("flags", 0)) | 0x10000
+				0x19, 0x34, 0x35:
 					if arguments.size() != 2: return {"supported": false}
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
 				0x37:
@@ -300,6 +321,10 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 				0x3F:
 					if arguments.size() != 3 or not simulated_context.has("native_save_byte44"): return {"supported": false}
 					var state := int(simulated_context["native_save_byte44"]); target = int(arguments[state]) if state >= 0 and state < 3 else 0xFF
+				0x04:
+					if arguments.size() != 2: return {"supported": false}
+					pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(((int(arguments[0]) << 8) | int(arguments[1])) + 1); page_choices.append({}); page_commands.append(current_page_commands)
+					return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
 				0xFD:
 					if arguments.size() != 4: return {"supported": false}
 					var wait := (int(arguments[0]) << 8) | int(arguments[1]); pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(wait + 1); page_choices.append({}); page_commands.append(current_page_commands); current_page_commands = []; page_text = ""; page_speed_counts.clear()
@@ -309,15 +334,38 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 						if not simulated_context.has("event_flags") or not simulated_context["event_flags"] is Dictionary: return {"supported": false}
 						var event_id := (int(arguments[0]) << 8) | int(arguments[1]); var simulated_flags: Dictionary = simulated_context["event_flags"]; var event_key: Variant = event_id if simulated_flags.has(event_id) or not simulated_flags.has(str(event_id)) else str(event_id); simulated_flags[event_key] = opcode == 0x26; simulated_context["event_flags"] = simulated_flags
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
-				0x0A, 0x0B, 0x20, 0x22, 0x2E:
+				0x2E:
+					var pen := PEN + String.chr(PEN_ZERO + (arguments[0] - 256 if arguments[0] > 127 else arguments[0])); page_text += pen; _append_speed(page_speed_counts, pen, 0)
+				0x0A, 0x0B, 0x20, 0x22:
 					pass
 				0x3D:
 					var item_text := str(simulated_context.get("native_item_name", "")); page_text += item_text; _append_speed(page_speed_counts, item_text, page_speed)
-				0x0C, 0x1A, 0x3C:
+				0x0C, 0x1A, 0x1B, 0x3C:
 					if opcode == 0x3C and arguments.size() != 12: return {"supported": false}
 					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
+				0x23:
+					if arguments.size() != 1: return {"supported": false}
+					var time_text := race_time(int(window_state.get("ranking_time", simulated_context.get("native_message_time", -1))), arguments[0] == 2); page_text += time_text; _append_speed(page_speed_counts, time_text, page_speed)
+				0x48, 0x49, 0x4B:
+					var rankings: Array = simulated_context.get("native_rankings", [])
+					if arguments.size() != 1 or arguments[0] >= rankings.size(): return {"supported": false}
+					if opcode == 0x48: window_state["ranking_time"] = int(rankings[arguments[0]][4])
+					elif opcode == 0x4B: window_state["ranking_entry"] = arguments[0]
+					else:
+						var name_text := ""
+						for letter in 3: name_text += CELL + (String.chr(NAME_LETTER + letter) if int(window_state.get("ranking_entry", -1)) == arguments[0] else name_glyph(int(rankings[arguments[0]][letter])))
+						page_text += name_text; _append_speed(page_speed_counts, name_text, page_speed)
+				0x4A:
+					current_page_commands.append({"opcode": opcode, "arguments": arguments, "source_command": command.duplicate(true)})
+				0x07:
+					visited.clear()  # waits for another window, after which a topic menu goes back to its own start
 				0x31:
 					pass
+				0x13:
+					# FB 13 (SLES 0x8004CDCC) opens the message of the chosen row in a window of its own; the program goes on once that window has closed (FB 07).
+					var opened := int(arguments[2 + int(window_state.get("choice_index", 0))]) if arguments.size() > 2 + int(window_state.get("choice_index", 0)) else 0xFF
+					if opened == 0xFF: continue
+					return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": current_page_commands, "nested_windows": nested_windows, "open_message": opened, "resume_index": message_index, "resume_offset": int(event["offset"]) + command_length}
 				_:
 					return {"supported": false}
 			if opcode in [0x0E, 0x11, 0x16, 0x28, 0x2A, 0x3F, 0x41, 0x42, 0x47] and target < 0: return {"supported": false}
@@ -325,12 +373,23 @@ func _resolve_program(stage: String, initial_index: int, window_state: Dictionar
 			if opcode == 0x0E and target == message_index: break  # a jump to itself after a wait (ST4A message 0x2D) is the original's idle loop: the program ends here and the commands before it stay
 			if opcode in [0x0E, 0x11, 0x16, 0x28, 0x2A, 0x3F, 0x41, 0x42, 0x47] and target >= 0:
 				if opcode == 0x11: visited.clear()  # a choice resumes mid-message, so "Yes" may redirect back to the message it resumed (ST4A 0x18, 0x1E: go over it again); the next choice returns before a loop can repeat
+				if _is_service_menu(stage, target): service = target; break
 				message_index = target; start_offset = -1; redirected = true; break
 		if redirected: continue
 		if not page_text.strip_edges().is_empty(): pages.append(page_text); page_speeds.append(page_speed_counts.duplicate()); page_wait_updates.append(0); page_choices.append({}); page_commands.append(current_page_commands)
 		elif not current_page_commands.is_empty(): tail_commands = current_page_commands
-		return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows}
+		return {"supported": true, "program_index": message_index, "pages": pages, "page_speeds": page_speeds, "page_wait_updates": page_wait_updates, "page_choices": page_choices, "page_commands": page_commands, "tail_commands": tail_commands, "nested_windows": nested_windows, "service_menu": service}
 	return {"supported": false}
+# FB 23 (SLES 0x8004D5B8): 50 Hz frames in the upper bits and the hundredths digit in the low four; a negative time is dashes.
+static func race_time(value: int, race: bool) -> String:
+	if value < 0: return "--:--:--"
+	if not race: value = mini(value, 17999999); return "%02d:%02d:%02d" % [value / 180000, value / 3000 % 60, value / 50 % 60]
+	var frames := value >> 4; var minutes := frames % 180000 / 3000; return "%s%d'%02d\"%02d" % [str(minutes / 10) if minutes >= 10 else "\uE050", minutes % 10, frames / 50 % 60, frames % 50 / 5 * 10 + (value & 15)]
+static func name_glyph(code: int) -> String:
+	var index := NAME_CODES.find(code); return NAME_GLYPHS.substr(index, 1) if index >= 0 else " "
+# A save point's greeting ends in its menu (the message whose FB 13 opens window 1), which gameplay runs.
+func _is_service_menu(stage: String, index: int) -> bool:
+	return entries[stage].has(index) and entries[stage][index].get("native_commands", []).any(func(command: Dictionary) -> bool: return _native_opcode(command) == 0x13 and _native_arguments(command)[0] == 1)
 func _nested_window(stage: String, index: int, context: Dictionary) -> Dictionary:
 	var state := {"flags": 0x00010083, "byte23": 2, "choice_index": 0, "text_speed": 2, "origin_x": 32, "origin_y": 176, "window_width": 144, "window_lines": 3}; var outer := native_context; native_context = context
 	var nested := _resolve_program(stage, index, state); native_context = outer

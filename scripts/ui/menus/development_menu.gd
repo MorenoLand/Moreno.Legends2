@@ -1,6 +1,7 @@
 extends "res://scripts/ui/menus/shop_menu.gd"
 # Roll's development scene (scene 0x30 of ST04T, started by dialogue flag 0x6FD; state table 0x800F41CC): item development, special weapon change and improvement.
 # The overlay message bank and the recipe, cost and cap tables are exported to assets/development; the windows run on the shop menu's message engine.
+const SCROLL_BAR := preload("res://scripts/ui/common/native_scroll_bar.gd")
 const DEVELOPMENT_STAGE := "ST04"
 const FIRST_WEAPON := 0x383
 const LAST_WEAPON := 0x393
@@ -225,8 +226,7 @@ func _draw_list() -> void:
 	for row in range(rows + 1):
 		var index := base + row; var y := list_y + 4 - offset + 16 * row
 		if index >= 0 and index < mini(count, list_codes.size()) and y >= list_y + 2 and y <= list_y + 4 + 16 * (rows - 1) + 4: _draw_text(Vector2(43, y + font.get_ascent(12)), _name(list_codes[index]), Color(0.55, 0.55, 0.55) if list_dimmed else Color.WHITE)
-	if scroll > 0: _draw_arrow(PackedVector2Array([Vector2(166, list_y + 6), Vector2(178, list_y + 6), Vector2(172, list_y - 2)]))
-	if count - scroll > list_rows: _draw_arrow(PackedVector2Array([Vector2(166, list_y + 16 * rows - 2), Vector2(178, list_y + 16 * rows - 2), Vector2(172, list_y + 16 * rows + 6)]))
+	SCROLL_BAR.draw(self, Vector2(170, list_y), list)
 	if weapon_panel and panel_code >= FIRST_WEAPON and panel_code <= LAST_WEAPON: _draw_weapon(panel_code - 0x380)
 func _draw_weapon(weapon: int) -> void:
 	# Gauges are 56 pixels wide, filled level * 56 / cap (ST04T 0x800ECBE4..); the selected stat previews one more level.

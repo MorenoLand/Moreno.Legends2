@@ -45,6 +45,13 @@ static func load_into(parent: Node3D, stage: String, area: int, native_context: 
 			enabled_set_ids[spawn_set_id] = true; enabled_sets.append(spawn_set_id); found_enabled = true
 		if not found_enabled: break
 	var registry_key := "native_scripted_actor_registry_%s_%d" % [stage, area]; var registry: Dictionary = parent.get_meta(registry_key, {}); var slot_pointers: Dictionary = parent.get_meta(registry_key + "_slots", {}); var action_sets := {}; var deferred_pose := false
+	if active and runner_owned(stage):  # the original code runs these handlers itself: their flags and scene calls must not happen twice
+		var runner_handlers := {}
+		for id: String in enabled_sets:
+			for effect: Dictionary in spawn_sets_by_id[id].get("source", {}).get("native_side_effects", []):
+				if str(effect.get("kind", "")) == "call": runner_handlers[str(spawn_sets_by_id[id]["source"].get("callback", ""))] = true
+		for id: String in enabled_sets:
+			if runner_handlers.has(str(spawn_sets_by_id[id].get("source", {}).get("callback", ""))): action_sets[id] = true
 	prefetch.clear()
 	for entry: Dictionary in scripted.get("instances", []):
 		if port_spawns(stage, entry) and enabled_set_ids.has(str(entry.get("spawn_set", ""))) and not excluded_roles.has(str(entry.get("role", ""))) and (active or not spawn_sets_by_id.get(str(entry.get("spawn_set", "")), {}).get("source", {}).has("controller")) and _prefetchable(entry): prefetch.append("res://assets/levels/%s/%s" % [stage, str(entry.get("model_file", ""))])
@@ -73,15 +80,9 @@ static func load_into(parent: Node3D, stage: String, area: int, native_context: 
 			if active: _attach_spawn_actions(node, spawn_set_id, spawn_source, action_sets)
 		if not is_instance_valid(parent): return created
 	if active:
-		var runner_handlers := {}
-		if runner_owned(stage):
-			for id: String in enabled_sets:
-				for effect: Dictionary in spawn_sets_by_id[id].get("source", {}).get("native_side_effects", []):
-					if str(effect.get("kind", "")) == "call": runner_handlers[str(spawn_sets_by_id[id]["source"].get("callback", ""))] = true
 		for id: String in enabled_sets:
 			if action_sets.has(id): continue
 			var script_source: Dictionary = spawn_sets_by_id[id].get("source", {})
-			if runner_handlers.has(str(script_source.get("callback", ""))): continue
 			if script_source.get("native_side_effects", []).is_empty() and script_source.get("native_local_state_mutations", []).is_empty(): continue
 			var name := "NativeScriptActions_" + id; var controller := parent.get_node_or_null(name) as Node3D
 			if controller == null: controller = Node3D.new(); controller.name = name; parent.add_child(controller); controller.set_meta("native_stage", stage); controller.set_meta("native_area", area)
@@ -94,11 +95,13 @@ static func _attach_spawn_actions(node: Node3D, id: String, source: Dictionary, 
 	if actions.is_empty() or owners.has(id): return
 	if str(node.get_meta("native_spawn_set", "")) != id: node.remove_meta("native_action_status")
 	node.set_meta("native_spawn_set", id); node.set_meta("native_actions", actions); owners[id] = true
+## True while the runner host follows an area change of the original code.
+static var original_area_change := false
 static func initialize_into(parent: Node3D, stage: String, area: int, native_context: Dictionary = {}, excluded_roles: Array[String] = []) -> Array[Node3D]:
 	var created: Array[Node3D] = []; var tree := Engine.get_main_loop() as SceneTree; var flags_changed := false; var state_changed := false
 	if is_instance_valid(parent):
-		# GAME0x800BA408 -> 0x800C02D0(0) on every area load clears the area-local flags 0x680-0x6DF and 0x710-0x74F before the area handlers run (runner stages that keep them: the attach rule's keep_local_flags).
-		if native_context.get("event_flags", null) is Dictionary and not (runner_owned(stage) and bool(_read_manifest("res://assets/runner/manifest.json")["stages"][stage]["attach"].get("keep_local_flags", false))):
+		# GAME0x800BA408 -> 0x800C02D0(0) on every area load clears the area-local flags 0x680-0x6DF and 0x710-0x74F before the area handlers run (runner stages that keep them: the attach rule's keep_local_flags; an area change the original code made itself has already cleared or kept them).
+		if not original_area_change and native_context.get("event_flags", null) is Dictionary and not (runner_owned(stage) and bool(_read_manifest("res://assets/runner/manifest.json")["stages"][stage]["attach"].get("keep_local_flags", false))):
 			var flags: Dictionary = (native_context["event_flags"] as Dictionary).duplicate()
 			for key in flags.keys():
 				var id := int(key)
@@ -227,6 +230,10 @@ static func _spawn_set_enabled(spawn_set: Dictionary, native_context: Dictionary
 	return not conditions.is_empty() or not parent_set.is_empty()
 static func _conditions_met(conditions: Array, native_context: Dictionary, area: int) -> bool:
 	for condition: Dictionary in conditions:
+		if bool(condition.get("negate", false)) and str(condition.get("kind", "")) != "native_save_byte_equals":
+			var plain := condition.duplicate(); plain.erase("negate")
+			if _conditions_met([plain], native_context, area): return false
+			continue
 		match str(condition.get("kind", "")):
 			"stage_state_byte_equals":
 				if not native_context.has("native_save_byte14") or int(native_context["native_save_byte14"]) != int(condition.get("value", -1)): return false
@@ -267,7 +274,7 @@ static func _attach_native_source(node: Node3D, stage: String, area: int, entry:
 	if entry.has("native_chest"): _attach_chest(node, entry)
 	if entry.has("native_proximity_message"): _attach_proximity(node, entry)
 	if entry.has("native_ice_block"): _attach_ice(node, stage, entry)
-	if int(entry.get("class", -1)) == 0x19 and stage != "ST0F": _attach_lift(node)
+	if int(entry.get("class", entry.get("actor_class", -1))) == 0x19 and (stage != "ST0F" or runner_owned(stage)): _attach_lift(node)
 	if int(entry.get("actor_class", -1)) == 0x6F and stage != "ST0F" and entry.has("native_interaction"): _attach_refractor(node, entry)
 	if str(entry.get("role", "")) == "bridge_steering_wheel": node.add_to_group("flutter_steering_wheels")
 	if int(entry.get("native_resource_flags", -1)) == 0x3020: node.add_to_group("parked_flutter_hulls")
@@ -374,7 +381,7 @@ static func _load_actor(parent: Node3D, path: String, entry: Dictionary, model: 
 	if entry.has("native_kickable"):
 		var receiver := preload("res://scripts/world/actors/native_kickable_prop.gd").new(); receiver.name = "NativeKickableBody"; node.add_child(receiver)
 		if not receiver.configure(node, entry, native_context): node.queue_free(); return null
-	else: preload("res://scripts/world/actors/native_actor_motion.gd").attach_collision(node, hitbox.get("bounds_raw", []))
+	else: preload("res://scripts/world/actors/native_actor_motion.gd").attach_collision(node, hitbox.get("bounds_raw", []), model.get("native_body_boxes", []) if int(entry.get("actor_class", -1)) == 0 else [])
 	var animation := node.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if animation != null:
 		var startup: Dictionary = entry.get("native_animation_startup", model.get("native_animation_startup", {})); var control := int(startup.get("control", entry.get("control", 0))); var frame := int(startup.get("start_record", entry.get("frame", 0)))
@@ -389,6 +396,14 @@ static func _load_actor(parent: Node3D, path: String, entry: Dictionary, model: 
 	if int(entry.get("actor_class", -1)) == 0 and int(interaction.get("actor_state", -1)) == 1 and ((str(entry.get("stage", "")) == "ST08" and str(entry.get("source_record_ram", "")) == "0x800f5284" and str(interaction.get("actor_callback", "")).to_lower() == "0x800e93ec") or (str(entry.get("stage", "")) == "ST09" and str(entry.get("source_record_ram", "")) == "0x800f2d00" and str(interaction.get("actor_callback", "")).to_lower() == "0x800e9d0c")):
 		var follower := preload("res://scripts/world/actors/native_follower.gd").new(); follower.name = "NativeFollower"; node.add_child(follower)
 		if not follower.configure(node, entry, native_context): follower.queue_free()
+	if str(entry.get("stage", "")) == "ST08" and str(entry.get("source_record_ram", "")) == "0x800f5298":
+		var head_track := preload("res://scripts/world/actors/native_head_track.gd").new(); head_track.name = "NativeNpcBehavior"; node.add_child(head_track)
+		var walker := parent; var host: Node3D = null
+		while walker != null and host == null:
+			if walker.get_node_or_null("Player") != null: host = walker as Node3D
+			walker = walker.get_parent() as Node3D
+		if host != null and head_track.configure(node, host.get_node("Player"), host): head_track.stand()
+		else: head_track.queue_free()
 	if str(entry.get("native_follower_profile", "")) == "tundra":
 		var follower := preload("res://scripts/world/actors/native_follower.gd").new(); follower.name = "NativeFollower"; node.add_child(follower)
 		if not follower.configure(node, entry, native_context): follower.queue_free()
@@ -426,12 +441,12 @@ static func _prefetchable(entry: Dictionary) -> bool: return str(entry.get("mode
 static func _prefetch(paths: Array[String]) -> void:
 	if OS.has_feature("nothreads"): return
 	for path in paths:
-		if not ResourceLoader.has_cached(path) and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		if not ResourceLoader.has_cached(path) and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: AssetStore.request_threaded(path, "PackedScene")
 static func _threaded_scene(path: String) -> PackedScene:
 	if OS.has_feature("nothreads"): return load(path) as PackedScene
 	var status := ResourceLoader.load_threaded_get_status(path)
 	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-		var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		var request_error := AssetStore.request_threaded(path, "PackedScene")
 		if request_error != OK and request_error != ERR_BUSY: return null
 		status = ResourceLoader.load_threaded_get_status(path)
 	var tree := Engine.get_main_loop() as SceneTree

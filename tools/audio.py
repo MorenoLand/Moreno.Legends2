@@ -8,23 +8,21 @@ import wave
 from array import array
 from collections import defaultdict
 from pathlib import Path
-from disc import SECTION_TYPES, write_output, may_write
+from disc import SECTION_TYPES, write_output, may_write, ensure_package
 import argparse
-import ctypes
-import ctypes.util
 import sys
 import json
 import re
 import shutil
 import subprocess
-import urllib.request
-import zipfile
 import io
 import inspect
 from functools import lru_cache
+from bisect import bisect_right
 ROOT = Path(__file__).resolve().parents[1]
 PCM_CACHE = {}
 REVERB_CACHE = {}
+MUSIC_CACHE = {}
 XA_DECODE_CACHE = {}
 XA_SEEDED_TRACKS = set()
 class EmptyXADescriptor(ValueError): pass
@@ -63,7 +61,9 @@ def bank_signature(bank):
 		for tone in range(metadata[program * 8]):
 			offset = bank["programs"] * 8 + program * 320 + tone * 20; struct.pack_into("<I", metadata, offset, (u32(metadata, offset) - bank["spu_offset"]) & 0xffffffff)
 	return hashlib.sha256(metadata + bank["data"][bank["waveform"]:bank["waveform"] + bank["waveform_size"]]).hexdigest()
-def reverb_signature(digest, profile, gain): return hashlib.sha256((digest + json.dumps(profile, sort_keys=True) + repr(gain)).encode()).hexdigest()
+REVERB_FIR = (-1, 0, 2, 0, -10, 0, 35, 0, -103, 0, 266, 0, -616, 0, 1332, 0, -2960, 0, 10246, 16384, 10246, 0, -2960, 0, 1332, 0, -616, 0, 266, 0, -103, 0, 35, 0, -10, 0, 2, 0, -1)
+REVERB_FILTER = "39-tap FIR of the sound chip between 44100 and 22050 Hz"
+def reverb_signature(digest, profile, gain): return hashlib.sha256((digest + json.dumps(profile, sort_keys=True) + repr(gain) + REVERB_FILTER).encode()).hexdigest()
 def seed_audio_cache(executable):
 	profile = reverb_profile(executable); archives = {}
 	for manifest in sorted((ROOT / "assets/audio").glob("*/manifest.json"), key=lambda path: (path.parent.name != "ST0F", str(path))):
@@ -75,7 +75,7 @@ def seed_audio_cache(executable):
 			source = archives[archive]; offset = int(entry["adpcm_file_offset"], 16); encoded = source[offset:offset + int(entry["adpcm_bytes"])]; raw = bytes.fromhex(entry["raw_tone"]); signature = pcm_signature(encoded, int(entry["spu_pitch"]), struct.unpack_from("<I", raw, 14)[0]); filename = str(entry["file"]); path = ROOT / filename.removeprefix("res://") if filename.startswith("res://") else manifest.parent / filename
 			if path.is_file() and signature not in PCM_CACHE and audio_matches(path, entry): PCM_CACHE[signature] = (path, {**{key: entry[key] for key in AUDIO_KEYS}, "dsp": entry.get("dsp", {})})
 			wet = entry.get("reverb", {}); filename = str(wet.get("file", "")); path = ROOT / filename.removeprefix("res://") if filename.startswith("res://") else manifest.parent / filename
-			if wet.get("profile") == profile["profile"] and wet.get("gain_baked") == entry.get("gain") and reverb_signature(entry["pcm_sha256"], profile, entry["gain"]) not in REVERB_CACHE and path.is_file() and audio_matches(path, wet): REVERB_CACHE[reverb_signature(entry["pcm_sha256"], profile, entry["gain"])] = (path, dict(wet))
+			if wet.get("profile") == profile["profile"] and wet.get("boundary_filter") == REVERB_FILTER and wet.get("gain_baked") == entry.get("gain") and reverb_signature(entry["pcm_sha256"], profile, entry["gain"]) not in REVERB_CACHE and path.is_file() and audio_matches(path, wet): REVERB_CACHE[reverb_signature(entry["pcm_sha256"], profile, entry["gain"])] = (path, dict(wet))
 def audio_matches(path, entry):
 	try: return ogg_info(path) == (entry["channels"], entry["sample_rate"], entry["frames"])
 	except (ValueError, OSError, struct.error, KeyError): return False
@@ -93,9 +93,9 @@ def referenced_reverb(effect, output, profile):
 	path, metadata = REVERB_CACHE[signature]; return {**metadata, "file": "res://" + path.relative_to(ROOT).as_posix(), "source_waveform": effect["file"], "owner_stage": path.parent.name}
 def referenced_music(ffmpeg, archive, sequence_section, bank_section, stem, known):
 	bank = bank_data(archive, bank_section); _, score = score_events(archive, sequence_section); signature = score["sequence_sha256"] + ":" + bank_signature(bank); filename = str(known.get("file", "")); path = ROOT / filename.removeprefix("res://") if filename.startswith("res://") else OUTPUT / filename
-	if known.get("bank_sequence_signature") == signature and path.is_file():
+	if known.get("bank_sequence_signature") == signature and known.get("renderer") == MUSIC_RENDERER and path.is_file():
 		if known.get("sample_rate") == 44100 and known.get("channels") == 2 and audio_matches(path, known): return {**known, "file": "res://" + path.relative_to(ROOT).as_posix(), "owner_stage": path.parent.name}
-	result = render_music(ffmpeg, archive, sequence_section, bank_section, stem); result.update(file="res://" + (OUTPUT / result["file"]).relative_to(ROOT).as_posix(), owner_stage=OUTPUT.name, bank_sequence_signature=signature); return result
+	result = render_music(archive, sequence_section, bank_section, stem); result.update(file="res://" + (OUTPUT / result["file"]).relative_to(ROOT).as_posix(), owner_stage=OUTPUT.name, bank_sequence_signature=signature); return result
 def canonicalize_audio_resources():
 	root = ROOT / "assets/audio"; documents = {path: json.loads(path.read_text(encoding="utf-8")) for path in root.glob("*/manifest.json")}; canonical = {}; aliases = {}
 	for path in sorted(root.glob("*/*.ogg"), key=lambda path: (path.parent.name != "ST0F", str(path))): aliases[path.resolve()] = canonical.setdefault(hashlib.sha256(path.read_bytes()).digest(), path)
@@ -166,40 +166,23 @@ def render_reverb(effect, destination, profile, gain):
 	source = ROOT / effect["file"].removeprefix("res://"); digest = effect["pcm_sha256"]; signature = reverb_signature(digest, profile, gain)
 	if signature in REVERB_CACHE:
 		path, metadata = REVERB_CACHE[signature]; write_output(destination, path.read_bytes()); return {**metadata, "file": destination.name, "source_waveform": source.name}
+	global np; ensure_package("numpy", "numpy==2.3.5"); import numpy as np
 	channels, rate, pcm = (1, 44100, PCM_BYTES[digest]) if digest in PCM_BYTES else decode_ogg(source)
 	if channels != 1 or rate != 44100: raise ValueError("Native effect PCM must be mono signed16 at44100Hz")
-	samples = array("h", pcm)
-	registers = profile["registers"]; signed = [(value & 32767) - (value & 32768) for value in registers]; memory_size = (0x80000 - profile["work_area_start"]) // 2; memory = array("h", [0]) * memory_size; cursor = 0; wet = [0, 0]; hold = 0; phase = 0; output = array("h"); quiet = 0; peak = 0; tail_start = len(samples)
-	feedback = max(abs(signed[index] / 32768.0) for index in (7, 8, 9)); cycles = max(1, math.ceil(math.log(1.0 / 65536.0) / math.log(feedback))) if feedback > 0 else 1; maximum = len(samples) + memory_size * 2 * (cycles + 2)
-	def clamp(value): return max(-32768, min(32767, value))
-	def read(index, bias=0): return memory[(cursor + registers[index] * 4 + bias) % memory_size]
-	def write(index, value): memory[(cursor + registers[index] * 4) % memory_size] = clamp(value)
-	def multiply(index, value): return (signed[index] * value) >> 15
-	for frame in range(maximum):
-		dry = clamp(round(samples[frame] * gain)) if frame < len(samples) else 0
-		if phase == 0: hold = dry; reconstructed = wet[:]; phase = 1
-		else:
-			previous = wet[:]; incoming = (hold + dry) >> 1
-			for destination_register, source_register, channel in [(10, 16, 0), (11, 17, 1), (18, 25, 0), (19, 24, 1)]:
-				prior = read(destination_register, -1); write(destination_register, multiply(2, multiply(30 + channel, incoming) + multiply(7, read(source_register)) - prior) + prior)
-			for channel in range(2):
-				value = sum(multiply(3 + index, read(register + channel)) for index, register in enumerate((12, 14, 20, 22)))
-				for volume, destination_register, delay_register in [(8, 26 + channel, 0), (9, 28 + channel, 1)]:
-					value -= multiply(volume, read(destination_register, -registers[delay_register] * 4)); write(destination_register, value); value = multiply(volume, clamp(value)) + read(destination_register, -registers[delay_register] * 4)
-				wet[channel] = (profile["depth"][channel] * clamp(value)) >> 15
-			cursor = (cursor + 1) % memory_size; reconstructed = [(previous[channel] + wet[channel]) >> 1 for channel in range(2)]; phase = 0
-		values = [clamp(dry + value) for value in reconstructed]; output.extend(values); peak = max(peak, *(abs(value) for value in values))
-		if frame >= tail_start:
-			quiet = quiet + 1 if max(abs(value) for value in values) <= 8 else 0
-			if quiet >= memory_size * 2: break
-	write_audio(destination, 2, 44100, output.tobytes())
-	metadata = {"file": destination.name, "sample_rate": 44100, "channels": 2, "frames": len(output) // 2, "duration_seconds": len(output) / 88200.0, "tail_frames": len(output) // 2 - len(samples), "volume_db": 0.0, "gain_baked": gain, "peak": peak, "pcm_sha256": hashlib.sha256(output.tobytes()).hexdigest(), "source_waveform": source.name, "profile": profile["profile"], "boundary_filter": "Local SPU reference two-frame input average and linear output reconstruction", "hardware_dsp_parity": "unverified", "tail_threshold_pcm16": 8, "tail_window_frames": memory_size * 2}; REVERB_CACHE[signature] = (destination, metadata); return metadata
+	dry = np.clip(np.rint(np.frombuffer(pcm, "<i2") * gain), -32768, 32767).astype(np.int64); registers = profile["registers"]; window = 0x80000 - profile["work_area_start"]; feedback = max(abs(((registers[index] & 32767) - (registers[index] & 32768)) / 32768.0) for index in (7, 8, 9)); cycles = max(1, math.ceil(math.log(1.0 / 65536.0) / math.log(feedback))) if feedback > 0 else 1; maximum = len(dry) + window * (cycles + 2); tail = window * 4; end = None
+	while end is None:
+		sent = np.zeros((2, min(maximum, len(dry) + tail)), np.int64); sent[:, :len(dry)] = dry; mixed = np.clip(sent + mix_reverb(sent, profile), -32768, 32767); loud = np.concatenate(([len(dry) - 1], len(dry) + np.nonzero(np.abs(mixed[:, len(dry):]).max(0) > 8)[0], [mixed.shape[1]])); quiet = np.nonzero(np.diff(loud) > window)[0]
+		if len(quiet): end = int(loud[quiet[0]]) + window + 1
+		elif mixed.shape[1] == maximum: end = maximum
+		tail *= 2
+	output = mixed[:, :end].astype("<i2").T.tobytes(); write_audio(destination, 2, 44100, output)
+	metadata = {"file": destination.name, "sample_rate": 44100, "channels": 2, "frames": end, "duration_seconds": end / 44100.0, "tail_frames": end - len(dry), "volume_db": 0.0, "gain_baked": gain, "peak": int(np.abs(mixed[:, :end]).max()), "pcm_sha256": hashlib.sha256(output).hexdigest(), "source_waveform": source.name, "profile": profile["profile"], "boundary_filter": REVERB_FILTER, "tail_threshold_pcm16": 8, "tail_window_frames": window}; REVERB_CACHE[signature] = (destination, metadata); return metadata
 def export_reverb(exe, effects, output, stage_directory):
 	profile = reverb_profile(exe)
 	for key, effect in effects.items():
 		if not bytes.fromhex(effect["raw_tone"])[5]: continue
 		effect["reverb"] = referenced_reverb(effect, output, profile)
-	return {"profile": profile, "stages": stage_reverb_flags(stage_directory), "selection_source": "SLES0x8001D7C4 ->0x8001D834 flags;0x8001ED94..0x8001EDD4 tone.byte5 andglobalflags.bit0", "reference": "psxrecomp/runtime/src/spu.c reverb_step/rev_reconstruct", "mix_limits": "Each effect is rendered into a cleared reverb work area; simultaneous voices do not share hardware clipping or history"}
+	return {"profile": profile, "stages": stage_reverb_flags(stage_directory), "selection_source": "SLES0x8001D7C4 ->0x8001D834 flags;0x8001ED94..0x8001EDD4 tone.byte5 andglobalflags.bit0", "mix_limits": "Each effect is rendered into a cleared reverb work area; simultaneous voices do not share hardware clipping or history"}
 
 SECTION_TYPES.update({9, 16})
 OUTPUT = ROOT / "assets/audio/ST0F"
@@ -260,16 +243,15 @@ def tone_data(bank, program, tone):
 def native_pitch(exe, semitones):
 	octave, note = divmod(abs(semitones), 12); address = 0x8006ae74 if semitones < 0 else 0x8006ae44; multiplier = u32(exe, address - 0x80010000 + 0x800 + note * 4); base = 4096 >> octave if semitones < 0 else 4096 << octave
 	return (base * multiplier) >> 16
-def spu_adpcm(encoded):
-	history1 = history2 = 0; samples = []; filter0 = (0, 60, 115, 98, 122); filter1 = (0, 0, -52, -55, -60)
+def spu_adpcm(encoded, history1=0, history2=0):
+	samples = []; filter0 = (0, 60, 115, 98, 122); filter1 = (0, 0, -52, -55, -60)
 	for offset in range(0, len(encoded), 16):
 		block = encoded[offset:offset + 16]; shift = min(12, block[0] & 15); predictor = block[0] >> 4; predictor = predictor if predictor < 5 else 0
 		for packed in block[2:]:
 			for nibble in (packed & 15, packed >> 4):
 				value = nibble - 16 if nibble & 8 else nibble; value = ((value << 12) >> shift) + ((history1 * filter0[predictor] + history2 * filter1[predictor] + 32) >> 6); value = max(-32768, min(32767, value)); history2, history1 = history1, value; samples.append(value)
 	return samples
-def spu_envelope(level, phase, divider, adsr):
-	if phase == 0 and level == 32767: phase = 1
+def envelope_rate(level, phase, adsr):
 	if phase == 0: zero_speed, speed, logarithmic, decreasing, inverse, reset = 127, (adsr >> 8) & 127, (adsr >> 15) & 1, 0, 0, 32767
 	elif phase == 1: zero_speed, speed, logarithmic, decreasing, inverse, reset = 124, ((adsr >> 4) & 15) << 2, 1, 1, 1, 0
 	elif phase == 2: zero_speed, speed, logarithmic, decreasing, inverse, reset = 127, (adsr >> 22) & 127, (adsr >> 31) & 1, (adsr >> 30) & 1, (adsr >> 30) & 1, 0 if adsr & (1 << 30) else 32767
@@ -284,6 +266,10 @@ def spu_envelope(level, phase, divider, adsr):
 			elif speed >= 44: division_increment >>= 2
 			else: increment >>= 1; division_increment >>= 1
 	if division_increment == 0 and speed < zero_speed: division_increment = 1
+	return increment, division_increment, reset
+def spu_envelope(level, phase, divider, adsr):
+	if phase == 0 and level == 32767: phase = 1
+	increment, division_increment, reset = envelope_rate(level, phase, adsr)
 	divider += division_increment
 	if divider & 32768:
 		previous = level; divider = 0; level = (level + increment) & 65535
@@ -301,39 +287,7 @@ def render_effect(encoded, pitch, tone, destination):
 		for back, coefficient in zip((3, 2, 1, 0), (255 - index, 511 - index, 256 + index, index)): accumulator += SPU_GAUSSIAN[coefficient] * (samples[position - back] if position >= back else 0)
 		value = ((accumulator >> 15) + 32768) % 65536 - 32768; value = max(-32768, min(32767, (value * level) >> 15)); pcm.extend(struct.pack("<h", value)); peak = max(peak, abs(value)); level, phase, divider = spu_envelope(level, phase, divider, adsr); fraction += pitch; position += fraction >> 12; fraction &= 4095
 	write_audio(destination, 1, 44100, pcm); PCM_BYTES[hashlib.sha256(pcm).hexdigest()] = bytes(pcm)
-	metadata = {"sample_rate": 44100, "channels": 1, "frames": len(pcm) // 2, "duration_seconds": len(pcm) / 88200, "peak": peak, "pcm_sha256": hashlib.sha256(pcm).hexdigest(), "dsp": {"adpcm": "Reference integer predictor/history/clamp", "interpolation": "Reference four-tap PS1 Gaussian, native pitch counter", "envelope": "Reference PS1 ADSR divider/rate stepping at44100Hz", "gain": "Bank/program/tone gain remains in volume_db", "reverb": "unverified; not rendered", "source": "psxrecomp/runtime/src/spu.c decode_block/calc_vc_delta/adsr_run and runtime/include/spu_gauss.h", "gaussian_table_sha256": hashlib.sha256(struct.pack("<512h", *SPU_GAUSSIAN)).hexdigest()}}; PCM_CACHE[signature] = (destination, metadata); return metadata
-def decode_sample(ffmpeg, encoded, sample_rate, destination, stem):
-	if not may_write(destination): return wave_metadata(destination)
-	vag = WORK / (stem + ".vag"); header = struct.pack(">4s4I12x16s", b"VAGp", 0x20, 0, len(encoded), sample_rate, stem.encode("ascii")[:16]); write_output(vag, header + encoded)
-	pcm = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(vag), "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"], check=True, stdout=subprocess.PIPE).stdout
-	write_wave(destination, 1, sample_rate, pcm)
-	return wave_metadata(destination)
-def riff_chunk(name, data): return name + struct.pack("<I", len(data)) + data + (b"\0" if len(data) & 1 else b"")
-def riff_list(name, chunks): return riff_chunk(b"LIST", name + b"".join(chunks))
-def soundfont(bank, ffmpeg, stem):
-	pcm = bytearray(); samples = bytearray(); presets = bytearray(); preset_bags = bytearray(); preset_generators = bytearray(); instruments = bytearray(); instrument_bags = bytearray(); instrument_generators = bytearray(); sample_index = 0; generator_index = 0; zone_index = 0
-	for program in range(bank["programs"]):
-		presets.extend(struct.pack("<20sHHHIII", f"Original {program}".encode(), program, 0, program, 0, 0, 0)); preset_bags.extend(struct.pack("<HH", program, 0)); preset_generators.extend(struct.pack("<HH", 41, program)); instruments.extend(struct.pack("<20sH", f"Program {program}".encode(), zone_index))
-		for tone in range(bank["data"][bank["payload"] + program * 8]):
-			raw, encoded, provenance = tone_data(bank, program, tone); wave_path = WORK / f"{stem}_{program}_{tone}.wav"; decode_sample(ffmpeg, encoded, 44100, wave_path, f"{stem}_{program}_{tone}")
-			with wave.open(str(wave_path), "rb") as source: data = source.readframes(source.getnframes())
-			start = len(pcm) // 2; length = len(data) // 2; pcm.extend(data); pcm.extend(b"\0" * 92); loop_start = provenance["loop_start_frame"] or 0; samples.extend(struct.pack("<20sIIIIIBbHH", f"Sample {sample_index}".encode(), start, start + length, start + loop_start, start + length, 44100, raw[8], 0, 0, 1)); instrument_bags.extend(struct.pack("<HH", generator_index, 0)); gain = bank["volume"] * bank["data"][bank["payload"] + program * 8 + 1] * raw[6] / (127 ** 3); attenuation = round(-200 * math.log10(max(gain, 1e-8))); pan = round((raw[7] - 64) * 500 / 64); fine = round(1200 * math.log2(1 + (raw[9] / 128) * (2 ** (1 / 12) - 1))); release_shift = struct.unpack_from("<H", raw, 0x10)[0] & 31; release_samples = math.ceil(32767 / (8 << max(0, 11 - release_shift))) * (1 << max(0, release_shift - 11)); release = max(1 / 44100, release_samples / 44100); release_tc = max(-12000, min(8000, round(1200 * math.log2(release))))
-			attack_rate = (struct.unpack_from("<H", raw, 0xe)[0] >> 8) & 127; attack_shift = attack_rate >> 2; attack_step = (7 - (attack_rate & 3)) << max(0, 11 - attack_shift); attack_samples = math.ceil(32767 / attack_step) * (1 << max(0, attack_shift - 11)); attack_tc = max(-12000, min(8000, round(1200 * math.log2(max(1, attack_samples) / 44100))))
-			generators = [(43, raw[10] | (raw[11] << 8)), (48, attenuation), (17, pan), (52, fine), (58, raw[8]), (34, attack_tc), (36, -12000), (37, 0), (38, release_tc), (54, 1 if provenance["looped"] else 0), (53, sample_index)]
-			for operator, amount in generators: instrument_generators.extend(struct.pack("<HH", operator, amount & 65535))
-			generator_index += len(generators); zone_index += 1; sample_index += 1
-	presets.extend(struct.pack("<20sHHHIII", b"EOP", 0, 0, bank["programs"], 0, 0, 0)); preset_bags.extend(struct.pack("<HH", bank["programs"], 0)); preset_generators.extend(b"\0" * 4); instruments.extend(struct.pack("<20sH", b"EOI", zone_index)); instrument_bags.extend(struct.pack("<HH", generator_index, 0)); instrument_generators.extend(b"\0" * 4); samples.extend(struct.pack("<20sIIIIIBbHH", b"EOS", len(pcm) // 2, len(pcm) // 2, len(pcm) // 2, len(pcm) // 2, 44100, 0, 0, 0, 1)); title = stem.encode() + b"\0"; title += b"\0" if len(title) & 1 else b""; info = riff_list(b"INFO", [riff_chunk(b"ifil", struct.pack("<HH", 2, 1)), riff_chunk(b"isng", b"EMU8000\0"), riff_chunk(b"INAM", title)]); sample_data = riff_list(b"sdta", [riff_chunk(b"smpl", bytes(pcm))]); preset_data = riff_list(b"pdta", [riff_chunk(name, bytes(value)) for name, value in [(b"phdr", presets), (b"pbag", preset_bags), (b"pmod", bytearray(10)), (b"pgen", preset_generators), (b"inst", instruments), (b"ibag", instrument_bags), (b"imod", bytearray(10)), (b"igen", instrument_generators), (b"shdr", samples)]]); target = WORK / (stem + ".sf2"); write_output(target, riff_chunk(b"RIFF", b"sfbk" + info + sample_data + preset_data)); return target
-def fluid_library():
-	if sys.platform != "win32":
-		path = ctypes.util.find_library("fluidsynth")
-		if not path: raise RuntimeError("The native FluidSynth shared library is required to render the original scores")
-		return ctypes.CDLL(path)
-	directory = WORK / "fluidsynth/fluidsynth-v2.6.1-win10-x64-cpp11/bin"; path = directory / "libfluidsynth-3.dll"
-	if not path.is_file():
-		archive = WORK / "fluidsynth-v2.6.1-win10-x64-cpp11.zip"; urllib.request.urlretrieve("https://github.com/FluidSynth/fluidsynth/releases/download/v2.6.1/fluidsynth-v2.6.1-win10-x64-cpp11.zip", archive)
-		with zipfile.ZipFile(archive) as package: package.extractall(WORK / "fluidsynth")
-	if hasattr(__import__("os"), "add_dll_directory"): __import__("os").add_dll_directory(str(directory))
-	return ctypes.CDLL(str(path))
+	metadata = {"sample_rate": 44100, "channels": 1, "frames": len(pcm) // 2, "duration_seconds": len(pcm) / 88200, "peak": peak, "pcm_sha256": hashlib.sha256(pcm).hexdigest(), "dsp": {"adpcm": "Reference integer predictor/history/clamp", "interpolation": "Reference four-tap PS1 Gaussian, native pitch counter", "envelope": "Reference PS1 ADSR divider/rate stepping at44100Hz", "gain": "Bank/program/tone gain remains in volume_db", "gaussian_table_sha256": hashlib.sha256(struct.pack("<512h", *SPU_GAUSSIAN)).hexdigest()}}; PCM_CACHE[signature] = (destination, metadata); return metadata
 def score_events(path, section):
 	raw = path.read_bytes(); size = u32(raw, section + 4)
 	if u32(raw, section) not in (8, 9, 15, 16): raise ValueError("Expected original sequence section")
@@ -363,43 +317,151 @@ def score_events(path, section):
 		time_ns += delta * max(2400000, tempo * 1000 // division)
 	else: raise ValueError("Original sequence has no end event")
 	return events, {"sequence_section_offset": hex(section), "sequence_bytes": size, "division": division, "initial_tempo_us": u32(data, 4), "events": len(events), "duration_ns": time_ns, "end_offset": hex(position), "sequence_sha256": hashlib.sha256(data).hexdigest()}
-def render_music(ffmpeg, archive, sequence_section, bank_section, stem, output_dir=None):
-	bank = bank_data(archive, bank_section); events, provenance = score_events(archive, sequence_section); target = (OUTPUT if output_dir is None else Path(output_dir)) / (stem + ".ogg"); event_path = WORK / (stem + "_events.json"); bank_signature = hashlib.sha256(bank["data"][bank["payload"]:bank["waveform"] + bank["waveform_size"]]).hexdigest()
+MUSIC_RENDERER = "Original sequencer SLES 0x800213A0 driving SPU ADPCM, Gaussian, ADSR and reverb voices, 39-tap reverb resampling"
+MUSIC_STEP = 10000 * 8 * 44100 / 33868800
+MUSIC_SILENCE = 2
+class VoiceEnvelope:
+	"""Level changes of spu_envelope, stored only where the divider overflows."""
+	def __init__(self, adsr, level=0, phase=0): self.adsr = adsr; self.times = [0]; self.levels = [level]; self.phase = phase; self.end = 0
+	def extend(self, until):
+		level = self.levels[-1]
+		while self.end < until:
+			start = level
+			if self.phase == 0 and level == 32767: self.phase = 1
+			increment, division, reset = envelope_rate(level, self.phase, self.adsr)
+			if division == 0 or (self.phase and level == 0 and (self.phase == 3 or increment <= 0)): self.end = until; break
+			self.end += (32768 + division - 1) // division; level = (level + increment) & 65535
+			if ((start ^ level) & level & 32768) if self.phase == 0 else (level & 32768): level = reset
+			if self.phase == 1 and level < (((self.adsr & 15) + 1) << 11): self.phase = 2
+			self.times.append(self.end); self.levels.append(level)
+	def level(self, frame): self.extend(frame); return self.levels[bisect_right(self.times, frame) - 1]
+	def curve(self, count): self.extend(count); return np.asarray(self.levels)[np.searchsorted(np.asarray(self.times), np.arange(count), "right") - 1]
+class VoiceStream:
+	"""Decoded samples of one tone, following the ADPCM loop flags as far as a note plays."""
+	def __init__(self, waveform, address): self.waveform = waveform; self.position = self.loop = address; self.history = (0, 0); self.blocks = []; self.finished = False; self.samples = np.zeros(3, np.int64)
+	def extend(self, count):
+		while len(self.blocks) * 28 < count and not self.finished:
+			block = self.waveform[self.position:self.position + 16]
+			if len(block) < 16: self.finished = True; break
+			if block[1] & 4: self.loop = self.position
+			decoded = spu_adpcm(block, *self.history); self.history = (decoded[-1], decoded[-2]); self.blocks.append(decoded); self.position += 16
+			if block[1] & 1:
+				if block[1] & 2: self.position = self.loop
+				else: self.finished = True
+		if len(self.samples) - 3 < len(self.blocks) * 28: self.samples = np.concatenate([np.zeros(3, np.int64), np.array(self.blocks, np.int64).ravel()])
+		return self.samples
+class ScoreDriver:
+	"""Runs the original sequencer on one score and collects its notes from the SPU register writes."""
+	def __init__(self, archive, sequence_section, bank, looped):
+		raw = archive.read_bytes(); size = u32(raw, sequence_section + 4); sequence = decompress_section(raw, sequence_section)[0] if u32(raw, sequence_section) in (9, 16) else raw[sequence_section + 0x30:sequence_section + 0x30 + size]
+		self.cpu = cpu = unicorn.Uc(unicorn.UC_ARCH_MIPS, unicorn.UC_MODE_MIPS32 | unicorn.UC_MODE_LITTLE_ENDIAN); cpu.mem_map(0, 0x200000); cpu.mem_map(0x1F800000, 0x3000); cpu.mem_write(0x10000, (ROOT / "build/disc-assets/SLES_035.56").read_bytes()[0x800:])
+		for critical_section in (0x677C4, 0x677D4): cpu.mem_write(critical_section, struct.pack("<II", 0x03E00008, 0))
+		programs = bank["programs"]; payload = bytearray(bank["data"][bank["payload"]:bank["waveform"]]); self.waveform = bank["data"][bank["waveform"]:bank["waveform"] + bank["waveform_size"]]; self.streams = {}
+		for program in range(programs):
+			struct.pack_into("<I", payload, program * 8 + 4, 0x80140000 + programs * 8 + program * 0x140)
+			for tone in range(payload[program * 8]): offset = programs * 8 + program * 0x140 + tone * 20; struct.pack_into("<I", payload, offset, u32(payload, offset) - bank["spu_offset"] + 0x1010)
+		cpu.mem_write(0x140000, bytes(payload)); cpu.mem_write(0x120000, bytes(sequence)); cpu.mem_write(0x97B10, struct.pack("<BBBBI", bank["logical_id"] & 255, 0, bank["volume"], 0, 0x80140000))
+		cpu.mem_write(0x7CFC2, b"\x01"); cpu.mem_write(0x7CFB1, b"\x7F"); cpu.mem_write(0x7CFC0, b"\x7F"); cpu.mem_write(0x7CFB4, struct.pack("<6H", *[0x3FFF] * 6)); self.writes = []; self.envelopes = {}
+		cpu.hook_add(unicorn.UC_HOOK_MEM_WRITE, lambda cpu, access, address, size, value, data: self.writes.append((address - 0x1F801C00, size, value & ((1 << 8 * size) - 1))), begin=0x1F801C00, end=0x1F801DFF)
+		self.restarted = False; cpu.hook_add(unicorn.UC_HOOK_CODE, self.restart, begin=0x80021F94, end=0x80021F94)
+		self.call(0x80020E38, 0, 0x80120000, 0, int(looped)); self.run()
+	def call(self, function, *arguments):
+		cpu = self.cpu; cpu.reg_write(mips_const.UC_MIPS_REG_SP, 0x801FF000); cpu.reg_write(mips_const.UC_MIPS_REG_GP, 0x8007890C); cpu.reg_write(mips_const.UC_MIPS_REG_RA, 0x80000800)
+		for index, value in enumerate(arguments): cpu.reg_write(mips_const.UC_MIPS_REG_4 + index, value)
+		cpu.emu_start(function, 0x80000800, count=2000000)
+		if cpu.reg_read(mips_const.UC_MIPS_REG_PC) & 0xFFFFFFFF != 0x80000800: raise ValueError("Original sequencer call did not return")
+	def restart(self, *arguments): self.restarted = True
+	def held(self, adsr): return self.envelopes.setdefault(adsr, VoiceEnvelope(adsr))
+	def run(self):
+		live = [None] * 24; shown = [0] * 24; registers = [0] * 256; place = tick = ending = 0; self.notes = []; self.loops = []
+		while len(self.loops) < 2 and ending < 8:
+			frame = int(tick * MUSIC_STEP)
+			for voice, note in enumerate(live):
+				if note is None: continue
+				level = self.held(note["adsr"]).level(frame - note["start"]) if note["release"] is None else note["envelope"].level(frame - note["release"])
+				if level != shown[voice]: shown[voice] = level; self.cpu.mem_write(0x1F801C0C + voice * 16, struct.pack("<H", level))
+			self.writes.clear(); self.call(0x800213A0)
+			for address, size, value in self.writes:
+				for offset, half in [(address, value & 65535), (address + 2, value >> 16)][:max(1, size // 2)]: self.register(live, registers, frame, offset, half)
+			slot = bytes(self.cpu.mem_read(0x9E1D8, 0x34)); spot = u32(slot, 4)
+			if self.restarted or (spot < place and slot[0x21] & 128): self.loops.append(tick); self.restarted = False
+			ending += not u32(bytes(self.cpu.mem_read(0x78E50, 4)), 0) & 1; place = spot; tick += 1
+			if tick > 400000: raise ValueError("Original score neither ends nor loops")
+		self.frames = int(tick * MUSIC_STEP)
+	def register(self, live, registers, frame, offset, value):
+		registers[offset >> 1] = value; bank = 16 if offset & 2 else 0
+		if offset < 0x180:
+			note = live[offset >> 4]; base = (offset >> 4) * 8
+			if note is None: return
+			if offset & 15 in (0, 2): note["volume"].append((frame, registers[base], registers[base + 1]))
+			elif offset & 15 == 4: note["pitch"].append((frame, value))
+		elif offset in (0x188, 0x18A):
+			for voice in [bank + bit for bit in range(16) if value >> bit & 1 and bank + bit < 24]:
+				if live[voice] is not None: live[voice]["end"] = frame
+				base = voice * 8; live[voice] = {"start": frame, "release": None, "end": None, "address": registers[base + 3] * 8 - 0x1010, "adsr": registers[base + 4] | registers[base + 5] << 16, "volume": [(frame, registers[base], registers[base + 1])], "pitch": [(frame, registers[base + 2])], "reverb": False}; self.notes.append(live[voice])
+		elif offset in (0x18C, 0x18E):
+			for voice in [bank + bit for bit in range(16) if value >> bit & 1 and bank + bit < 24]:
+				note = live[voice]
+				if note is not None and note["release"] is None: note["release"] = frame; note["envelope"] = VoiceEnvelope(note["adsr"], self.held(note["adsr"]).level(frame - note["start"]), 3)
+		if offset in (0x188, 0x18A, 0x198, 0x19A):
+			enabled = registers[0xCC] | registers[0xCD] << 16
+			for voice, note in enumerate(live):
+				if note is not None and note["start"] == frame: note["reverb"] = bool(enabled >> voice & 1)
+	def mix(self, notes, begin, end, profile):
+		dry = np.zeros((2, end - begin), np.int64); sent = np.zeros((2, end - begin), np.int64); gaussian = np.array(SPU_GAUSSIAN, np.int64)
+		def changes(entries, start, count, column):
+			values = np.empty(count, np.int64)
+			for entry in entries: values[min(count, entry[0] - start):] = entry[column]
+			return values
+		for note in notes:
+			start = note["start"]; stop = end if note["end"] is None else min(end, note["end"])
+			if note["release"] is not None:
+				envelope = note["envelope"]; envelope.extend(max(0, stop - note["release"]))
+				if envelope.levels[-1] == 0: stop = min(stop, note["release"] + envelope.times[-1])
+			count = stop - start
+			if count <= 0 or stop <= begin: continue
+			held = count if note["release"] is None else min(count, note["release"] - start); level = np.concatenate([self.held(note["adsr"]).curve(held), note["envelope"].curve(count - held) if held < count else np.zeros(0, np.int64)])
+			position = np.concatenate([[0], np.cumsum(np.minimum(changes(note["pitch"], start, count, 1), 0x4000))[:-1]]); samples = self.streams.setdefault(note["address"], VoiceStream(self.waveform, note["address"])).extend(int(position[-1] >> 12) + 1); count = int(np.searchsorted(position >> 12, len(samples) - 3))
+			if start + count <= begin: continue
+			position = position[:count]; index = position >> 4 & 255; whole = position >> 12; value = sum(gaussian[coefficient] * samples[whole + tap] for tap, coefficient in enumerate((255 - index, 511 - index, 256 + index, index))) >> 15; value = ((value + 32768) % 65536 - 32768) * level[:count] >> 15; first = max(0, begin - start)
+			for channel in range(2):
+				gain = ((changes(note["volume"], start, count, 1 + channel) & 0x7FFF) ^ 0x4000) - 0x4000; voice = (value * gain >> 14)[first:]; dry[channel, start + first - begin:start + count - begin] += voice
+				if note["reverb"]: sent[channel, start + first - begin:start + count - begin] += voice
+		return dry + mix_reverb(np.clip(sent, -32768, 32767), profile)
+def mix_reverb(sent, profile):
+	"""The 22050 Hz reverb of a stereo send at 44100 Hz, in blocks shorter than the smallest delay between a write and a later read."""
+	registers = profile["registers"]; signed = [(value & 32767) - (value & 32768) for value in registers]; size = (0x80000 - profile["work_area_start"]) // 2; frames = (sent.shape[1] + 1) // 2; memory = np.zeros(size, np.int64); wet = np.zeros((2, frames * 2), np.int64); incoming = np.stack([np.clip(np.convolve(np.pad(channel, (0, frames * 2 - len(channel))), REVERB_FIR)[1:frames * 2:2] >> 15, -32768, 32767) for channel in sent])
+	writes = [registers[index] * 4 for index in (10, 11, 18, 19, 26, 27, 28, 29)]; delays = {(index, delay): (registers[index] - registers[delay]) * 4 for index, delay in ((26, 0), (27, 0), (28, 1), (29, 1))}; reads = [registers[index] * 4 for index in (12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25)] + list(delays.values()); block = min((write - read) % size or size for write in writes for read in reads)
+	def multiply(index, value): return signed[index] * value >> 15
+	for begin in range(0, frames, block):
+		line = np.arange(begin, min(frames, begin + block)); taps = {offset: memory[(line + offset) % size] for offset in reads}
+		for target, source, channel in [(10, 16, 0), (11, 17, 1), (18, 25, 0), (19, 24, 1)]:
+			prior = int(memory[(begin + registers[target] * 4 - 1) % size]); damping = signed[2]; reflected = []
+			for value in (multiply(30 + channel, incoming[channel, line]) + multiply(7, taps[registers[source] * 4])).tolist(): prior += damping * (value - prior) >> 15; prior = -32768 if prior < -32768 else 32767 if prior > 32767 else prior; reflected.append(prior)
+			taps[-target] = reflected
+		for target in (10, 11, 18, 19): memory[(line + registers[target] * 4) % size] = taps[-target]
+		for channel in range(2):
+			value = sum(multiply(3 + index, taps[registers[register + channel] * 4]) for index, register in enumerate((12, 14, 20, 22)))
+			for volume, target, delay in [(8, 26 + channel, 0), (9, 28 + channel, 1)]:
+				earlier = taps[delays[target, delay]]; value = np.clip(value - multiply(volume, earlier), -32768, 32767); memory[(line + registers[target] * 4) % size] = value; value = multiply(volume, value) + earlier
+			wet[channel, line * 2 + 1] = np.clip(value, -32768, 32767)
+	return np.stack([depth * np.clip(np.convolve(channel, REVERB_FIR)[:sent.shape[1]] >> 14, -32768, 32767) >> 15 for channel, depth in zip(wet, profile["depth"])])
+def render_music(archive, sequence_section, bank_section, stem, output_dir=None, looped=True):
+	bank = bank_data(archive, bank_section); events, provenance = score_events(archive, sequence_section); target = (OUTPUT if output_dir is None else Path(output_dir)) / (stem + ".ogg"); event_path = WORK / (stem + "_events.json"); signature = bank_signature(bank); notes = sum(event["status"] >> 4 == 9 and bool(event["data"][1]) for event in events); metadata = None
 	if target.is_file() and event_path.is_file():
-		previous = json.loads(event_path.read_text(encoding="utf-8"))
-		if previous.get("sequence_sha256") == provenance["sequence_sha256"] and previous.get("source") == archive.name and (previous.get("bank_sha256") == bank_signature or ("bank_sha256" not in previous and archive.stat().st_mtime_ns <= event_path.stat().st_mtime_ns)):
-			metadata = previous.get("render"); notes = sum(event["status"] >> 4 == 9 and bool(event["data"][1]) for event in events)
-			if metadata and audio_matches(target, metadata) and metadata["sample_rate"] == 44100 and metadata["channels"] == 2 and metadata["frames"] == round(events[-1]["time_ns"] * 44100 / 1000000000) and metadata["peak"] > 0:
-				write_output(event_path, json.dumps({"source": archive.name, "bank_sha256": bank_signature, **provenance, "render": metadata, "events_data": events}, indent=2) + "\n")
-				return {"file": target.name, "source": archive.relative_to(ROOT / "build/disc-assets").as_posix(), "logical_bank": bank["logical_id"], "bank_section_offset": hex(bank_section), "note_on_events": notes, "looped": True, "renderer": "FluidSynth with original ADPCM samples, tone zones and score events", "render_gain": 0.5, "spu_dsp_parity": "unverified", **metadata, "loop_begin_frame": 0, "loop_end_frame": metadata["frames"], **provenance}
-	font = soundfont(bank, ffmpeg, stem); library = fluid_library(); void = ctypes.c_void_p; integer = ctypes.c_int; text = ctypes.c_char_p
-	for name, arguments, result in [("new_fluid_settings", [], void), ("fluid_settings_setnum", [void, text, ctypes.c_double], integer), ("fluid_settings_setint", [void, text, integer], integer), ("new_fluid_synth", [void], void), ("fluid_synth_sfload", [void, text, integer], integer), ("fluid_synth_program_select", [void, integer, integer, integer, integer], integer), ("fluid_synth_set_channel_type", [void, integer, integer], integer), ("fluid_synth_noteon", [void, integer, integer, integer], integer), ("fluid_synth_noteoff", [void, integer, integer], integer), ("fluid_synth_cc", [void, integer, integer, integer], integer), ("fluid_synth_pitch_bend", [void, integer, integer], integer), ("fluid_synth_channel_pressure", [void, integer, integer], integer), ("fluid_synth_key_pressure", [void, integer, integer, integer], integer), ("fluid_synth_write_s16", [void, integer, void, integer, integer, void, integer, integer], integer), ("delete_fluid_synth", [void], None), ("delete_fluid_settings", [void], None)]:
-		function = getattr(library, name); function.argtypes = arguments; function.restype = result
-	settings = library.new_fluid_settings(); library.fluid_settings_setnum(settings, b"synth.sample-rate", 44100.0); library.fluid_settings_setnum(settings, b"synth.gain", 0.5); library.fluid_settings_setint(settings, b"synth.reverb.active", 0); library.fluid_settings_setint(settings, b"synth.chorus.active", 0); library.fluid_settings_setint(settings, b"synth.polyphony", 24); synth = library.new_fluid_synth(settings); font_id = library.fluid_synth_sfload(synth, str(font).encode(), 0)
-	if font_id < 0: raise RuntimeError("FluidSynth rejected the original instrument SoundFont")
-	for channel in range(16): library.fluid_synth_set_channel_type(synth, channel, 0); library.fluid_synth_program_select(synth, channel, font_id, 0, 0)
-	cursor = 0; peak = 0; digest = hashlib.sha256(); notes = 0; rendered = bytearray()
-	for event in events:
-		frame = round(event["time_ns"] * 44100 / 1000000000)
-		while cursor < frame:
-			count = min(4096, frame - cursor); buffer = (ctypes.c_int16 * (count * 2))(); result = library.fluid_synth_write_s16(synth, count, buffer, 0, 2, buffer, 1, 2)
-			if result != 0: raise RuntimeError("FluidSynth failed while rendering the original score")
-			pcm = bytes(buffer); rendered.extend(pcm); digest.update(pcm); peak = max(peak, max(abs(value) for value in buffer)); cursor += count
-		status = event["status"]; kind = status >> 4; channel = status & 15; values = event["data"]
-		if kind == 9 and values[1]: library.fluid_synth_noteon(synth, channel, values[0], values[1]); notes += 1
-		elif kind == 8 or (kind == 9 and values[1] == 0): library.fluid_synth_noteoff(synth, channel, values[0])
-		elif kind == 11: library.fluid_synth_cc(synth, channel, values[0], values[1])
-		elif kind == 12:
-			if values[0] >= bank["programs"]: raise ValueError("Original score selects an absent source program")
-			library.fluid_synth_program_select(synth, channel, font_id, 0, values[0])
-		elif kind == 14: library.fluid_synth_pitch_bend(synth, channel, values[0] | (values[1] << 7))
-		elif kind == 13: library.fluid_synth_channel_pressure(synth, channel, values[0])
-		elif kind == 10: library.fluid_synth_key_pressure(synth, channel, values[0], values[1])
-	library.delete_fluid_synth(synth); library.delete_fluid_settings(settings)
-	if peak == 0 or notes == 0: raise ValueError("Original score rendering produced no audible samples")
-	write_audio(target, 2, 44100, rendered)
-	write_output(event_path, json.dumps({"source": archive.name, "bank_sha256": bank_signature, **provenance, "render": {"sample_rate": 44100, "channels": 2, "frames": cursor, "duration_seconds": cursor / 44100, "peak": peak, "pcm_sha256": digest.hexdigest()}, "events_data": events}, indent=2) + "\n")
-	return {"file": target.name, "source": archive.relative_to(ROOT / "build/disc-assets").as_posix(), "logical_bank": bank["logical_id"], "bank_section_offset": hex(bank_section), "sample_rate": 44100, "channels": 2, "frames": cursor, "duration_seconds": cursor / 44100, "note_on_events": notes, "peak": peak, "looped": True, "loop_begin_frame": 0, "loop_end_frame": cursor, "pcm_sha256": digest.hexdigest(), "renderer": "FluidSynth with original ADPCM samples, tone zones and score events", "render_gain": 0.5, "spu_dsp_parity": "unverified", **provenance}
+		previous = json.loads(event_path.read_text(encoding="utf-8")); render = previous.get("render", {})
+		if previous.get("sequence_sha256") == provenance["sequence_sha256"] and previous.get("bank_sha256") == signature and render.get("renderer") == MUSIC_RENDERER and render["looped"] == looped and audio_matches(target, render): metadata = render
+	score = (provenance["sequence_sha256"], signature, looped)
+	if metadata is None and score in MUSIC_CACHE: path, metadata = MUSIC_CACHE[score]; write_output(target, path.read_bytes())
+	if metadata is None:
+		global np, unicorn, mips_const; ensure_package("numpy", "numpy==2.3.5"); ensure_package("unicorn", "unicorn==2.1.4"); import numpy as np, unicorn; from unicorn import mips_const
+		profile = reverb_profile((ROOT / "build/disc-assets/SLES_035.56").read_bytes()); driver = ScoreDriver(archive, sequence_section, bank, looped); first, second = [int(tick * MUSIC_STEP) for tick in driver.loops] if looped else [driver.frames, driver.frames + 441000]; opening = [note for note in driver.notes if note["start"] < first]; begin = max(0, first - 132300) & ~1
+		loud = np.nonzero(np.abs(driver.mix(opening, begin, second, profile))[:, first - begin:].max(0) > MUSIC_SILENCE)[0]; frames = first + (int(loud[-1]) + 1 if len(loud) else 0); frames = max(frames, second - first) if looped else frames
+		pcm = np.clip(driver.mix(driver.notes, 0, frames, profile), -32768, 32767).astype("<i2"); peak = int(np.abs(pcm.astype(np.int64)).max()); rendered = pcm.T.tobytes()
+		if peak == 0 or not opening: raise ValueError("Original score rendering produced no audible samples")
+		write_audio(target, 2, 44100, rendered); metadata = {"sample_rate": 44100, "channels": 2, "frames": frames, "duration_seconds": frames / 44100, "peak": peak, "looped": looped, "loop_begin_frame": frames - (second - first) if looped else 0, "loop_end_frame": frames, "voices": len(opening), "pcm_sha256": hashlib.sha256(rendered).hexdigest(), "renderer": MUSIC_RENDERER}
+	MUSIC_CACHE.setdefault(score, (target, metadata)); write_output(event_path, json.dumps({"source": archive.name, "bank_sha256": signature, **provenance, "render": metadata, "events_data": events}, indent=2) + "\n")
+	return {"file": target.name, "source": archive.relative_to(ROOT / "build/disc-assets").as_posix(), "logical_bank": bank["logical_id"], "bank_section_offset": hex(bank_section), "note_on_events": notes, **metadata, **provenance}
 def native_levels(bank, program, raw, volume_delta):
 	level = int(bank["volume"] * bank["data"][bank["payload"] + program * 8 + 1] * (raw[6] + volume_delta) / 16129); voice = level * level * 16383 // 16129; left = voice * raw[7] >> 7; right = voice * (128 - raw[7]) >> 7; gain = (left + right) / 32768
 	return {"native_level": level, "voice_volume": voice, "gain": gain, "volume_db": 20 * math.log10(gain) if gain > 0 else -80, "pan": (right - left) / (right + left) if right + left else 0.0}
@@ -533,16 +595,16 @@ def export_zone_audio(source_dir=None):
 			for signature, (archive, sequence, bank, score) in unique.items():
 				if not re.fullmatch(r"ST[0-9A-F]{2}T", archive.stem): continue
 				owner = archive.stem[:4]; output = ROOT / "assets/audio" / owner; output.mkdir(parents=True, exist_ok=True); entry = baseline.get("audio_catalog", {}).get("music_variants", {}).get(owner, {}).get("0x%04X" % sound_id, {}); entry_path = ROOT / str(entry.get("file", "")).removeprefix("res://")
-				if entry.get("bank_sequence_signature") != signature or not entry_path.is_file(): entry = render_music(ffmpeg, archive, sequence, bank, "music_%02x" % sound_id, output); entry["file"] = "res://assets/audio/%s/%s" % (owner, entry["file"])
+				if entry.get("bank_sequence_signature") != signature or entry.get("renderer") != MUSIC_RENDERER or not entry_path.is_file(): entry = render_music(archive, sequence, bank, "music_%02x" % sound_id, output, bool(descriptor[0] & 1)); entry["file"] = "res://assets/audio/%s/%s" % (owner, entry["file"])
 				else: entry = dict(entry)
 				entry.update(owner_stage=owner, cue=sound_id, descriptor=descriptor.hex(), descriptor_address=hex(address), bank_sequence_signature=signature, selection_source="Loaded stage T package bank/sequence; SLES800186E0/800198D8 register logical bank;8001EE58/8001EEE0 resolve loaded IDs")
 				catalog["music_variants"].setdefault(owner, {})["0x%04X" % sound_id] = entry; resolved.append(owner)
 			catalog["unresolved_music"].append({"cue": sound_id, "descriptor_address": hex(address), "matches": len(unique), "resolved_zones": resolved}); continue
 		archive, sequence, bank, score = next(iter(unique.values())); key = "0x%04X" % sound_id; owner = archive.stem[:4] if re.fullmatch(r"ST[0-9A-F]{2}.*", archive.stem) else "ST0F"; output = ROOT / "assets/audio" / owner; output.mkdir(parents=True, exist_ok=True)
 		entry = known.get(key, {}); entry_file = str(entry.get("file", "")); entry_path = ROOT / entry_file.removeprefix("res://") if entry_file.startswith("res://") else OUTPUT / entry_file
-		if entry.get("sequence_sha256") == score["sequence_sha256"] and int(entry.get("logical_bank", -1)) == descriptor[1] and entry_path.is_file(): entry = dict(entry); entry["file"] = entry_file if entry_file.startswith("res://") else "res://assets/audio/ST0F/" + entry_file; owner = str(entry.get("owner_stage", "ST0F"))
+		if entry.get("sequence_sha256") == score["sequence_sha256"] and int(entry.get("logical_bank", -1)) == descriptor[1] and entry.get("renderer") == MUSIC_RENDERER and entry.get("looped") == bool(descriptor[0] & 1) and entry_path.is_file(): entry = dict(entry); entry["file"] = entry_file if entry_file.startswith("res://") else "res://assets/audio/ST0F/" + entry_file; owner = str(entry.get("owner_stage", "ST0F"))
 		else:
-			entry = render_music(ffmpeg, archive, sequence, bank, "music_%02x" % sound_id, output); entry["file"] = "res://assets/audio/%s/%s" % (owner, entry["file"])
+			entry = render_music(archive, sequence, bank, "music_%02x" % sound_id, output, bool(descriptor[0] & 1)); entry["file"] = "res://assets/audio/%s/%s" % (owner, entry["file"])
 		entry.update(owner_stage=owner, cue=sound_id, descriptor=descriptor.hex(), descriptor_address=hex(address), bank_sequence_signature=next(iter(unique)))
 		catalog["music"][key] = entry
 	for sound_id in range(0x80, 0x310):
@@ -599,7 +661,7 @@ def export_shared_audio(source_dir=None):
 def export_game_over_audio():
 	ffmpeg = shutil.which("ffmpeg")
 	if not ffmpeg: raise RuntimeError("FFmpeg is required to decode the original PS1 ADPCM samples")
-	manifest_path = OUTPUT / "manifest.json"; manifest = json.loads(manifest_path.read_text(encoding="utf-8")); entry = render_music(ffmpeg, ROOT / "build/disc-assets/COMMON/G_OVER00.BIN", 0x9000, 0x9800, "game_over_music"); entry["looped"] = False; entry.pop("loop_begin_frame", None); entry.pop("loop_end_frame", None)
+	manifest_path = OUTPUT / "manifest.json"; manifest = json.loads(manifest_path.read_text(encoding="utf-8")); entry = render_music(ROOT / "build/disc-assets/COMMON/G_OVER00.BIN", 0x9000, 0x9800, "game_over_music", looped=False)
 	manifest["music"]["0x000C"] = {**entry, "source_cue": "DEMO0x800ADF54 SLES0x800201B0(0xC) after COMMON/G_OVER00.BIN (file id 4)"}; manifest["roles"]["game_over_music"] = "0x000C"; write_output(manifest_path, json.dumps(manifest, indent=2) + "\n"); return entry
 def export_library(source_dir, output_dir):
 	source_dir = Path(source_dir); output_dir = Path(output_dir); result = []
@@ -841,6 +903,28 @@ def rewrite_audio_manifest(path, converted):
 				if "file_sha256" in node: node.setdefault("pcm_sha256", info["pcm_sha256"])
 				if node.get("looped") is True and "note_on_events" in node and "frames" in node: node.setdefault("loop_begin_frame", 0); node.setdefault("loop_end_frame", node["frames"])
 	visit(data); text = json.dumps(data, **layout[0]) + layout[1]; relative = path.relative_to(ROOT).as_posix(); disc.OVERWRITE["patterns"].append(disc.glob_regex(relative)); return write_output(path, (text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
+CREDITS_STREAM, CREDITS_RATE = 0x36, 44100  # SLES 0x8006964C entry 0: file 0x36 (COMMON/STAFF.BIN), voice pitch 0x1000
+def credits_records():
+	"""The records of the credits stream, a chain of blocks that each end in a type 0 record naming the next block: ("audio", channel, clock, ADPCM bytes) for type 0x15 (SLES 0x800191E8; the clock is stored at 0x8019E20C) and ("page", record bytes) for the texture records between them."""
+	data = (ROOT / "build/disc-assets/COMMON/STAFF.BIN").read_bytes(); position, result = 0, []
+	while True:
+		kind, size, sectors = struct.unpack_from("<3I", data, position)
+		if kind == 0:
+			start, _, last = struct.unpack_from("<2IB", data, position + 12)
+			if last: return result
+			if start * 0x800 <= position: raise ValueError("The credits stream's block chain does not advance")
+			position = start * 0x800; continue
+		if sectors == 0: raise ValueError(f"Credits stream record {position:#x} has no length")
+		if kind == 0x15 and data[position + 12] == 0: result.append(("audio", data[position + 13], u32(data, position + 16), data[position + 0x800:position + 0x800 + size]))
+		elif kind != 0x15: result.append(("page", data[position:position + sectors * 0x800]))
+		position += sectors * 0x800
+def credits_audio_cli(): print(json.dumps(export_credits(), indent=2))
+def export_credits():
+	"""Writes the song of the credits stream as the one voice of ST57."""
+	chunks = [record for record in credits_records() if record[0] == "audio"]; left, right = (array("h", spu_adpcm(b"".join(record[3] for record in chunks if record[1] == channel))) for channel in (0, 1)); pcm = array("h", bytes(4 * len(left))); pcm[0::2] = left; pcm[1::2] = right
+	directory = ROOT / "assets/levels/ST57/audio"; directory.mkdir(parents=True, exist_ok=True); target = directory / "credits.ogg"; write_output(target, encode_ogg(2, CREDITS_RATE, pcm.tobytes()))
+	entry = {"id": CREDITS_STREAM, "source": "COMMON/STAFF.BIN", "file": "res://assets/levels/ST57/audio/credits.ogg", "file_sha256": hashlib.sha256(target.read_bytes()).hexdigest(), **pcm_metadata(2, CREDITS_RATE, pcm.tobytes())}
+	write_output(directory / "manifest.json", json.dumps({"source": "Credits stream (SLES 0x8001BAC8)", "entries": [entry]}, indent="\t") + "\n"); return entry
 def convert_audio(workers=None):
 	from concurrent.futures import ThreadPoolExecutor
 	wavs = sorted((ROOT / "assets").rglob("*.wav")); converted = {}; failed = {}
@@ -863,7 +947,7 @@ from disc import disc_files
 
 if __name__ == '__main__':
 	import sys
-	commands = {'audio': 'audio_cli', 'opening-audio': 'opening_audio_cli'}
+	commands = {'audio': 'audio_cli', 'opening-audio': 'opening_audio_cli', 'credits-audio': 'credits_audio_cli'}
 	if len(sys.argv) < 2 or sys.argv[1] not in commands: raise SystemExit('Choose: ' + ', '.join(commands))
 	command = sys.argv.pop(1)
 	globals()[commands[command]]()

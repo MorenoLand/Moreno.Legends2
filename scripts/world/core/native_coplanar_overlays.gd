@@ -14,29 +14,43 @@ static func apply(root: Node3D) -> void:
 		var surface := int(entry["surface_index"]); var layers: Dictionary = nodes[node].get(surface, {})
 		for index in entry["triangle_indices"].size(): layers[int(entry["triangle_indices"][index])] = maxi(int(layers.get(int(entry["triangle_indices"][index]), 0)), int(entry["layers"][index]))
 		nodes[node][surface] = layers
-	for node: MeshInstance3D in nodes:
-		var original: Mesh = node.mesh; var id := original.get_instance_id()
-		if mesh_cache.has(id): node.mesh = mesh_cache[id]; continue
-		var replacement := ArrayMesh.new(); replacement.resource_name = original.resource_name
-		for surface in original.get_surface_count():
-			var arrays := _expanded_arrays(original.surface_get_arrays(surface)); var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]; var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] is PackedColorArray else PackedColorArray()
-			if not arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array or arrays[Mesh.ARRAY_NORMAL].is_empty():
-				var normals := PackedVector3Array(); normals.resize(vertices.size())
-				for triangle in vertices.size() / 3:
-					var first := triangle * 3; var normal := (vertices[first + 1] - vertices[first]).cross(vertices[first + 2] - vertices[first]).normalized()
-					for corner in 3: normals[first + corner] = normal
-				arrays[Mesh.ARRAY_NORMAL] = normals
-			if colors.is_empty(): colors.resize(vertices.size()); colors.fill(Color.WHITE)
-			for vertex in colors.size(): var color := colors[vertex]; color.a = 1.0; colors[vertex] = color
-			var layers: Dictionary = nodes[node].get(surface, {})
-			for triangle: int in layers:
-				for corner in 3: var vertex := triangle * 3 + corner; var color := colors[vertex]; color.a = float(layers[triangle]) / 255.0; colors[vertex] = color
-			arrays[Mesh.ARRAY_COLOR] = colors; replacement.add_surface_from_arrays(original.surface_get_primitive_type(surface), arrays)
-			if replacement.get_surface_count() != surface + 1: return
-			replacement.surface_set_material(surface, original.surface_get_material(surface)); replacement.surface_set_name(surface, original.surface_get_name(surface))
-		replacement.set_meta("coplanar_overlays", true); replacement.set_meta("coplanar_scanned", true); mesh_cache[id] = replacement; node.mesh = replacement
+	for node: MeshInstance3D in nodes: _raise_faces(node, nodes[node])
 	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		if node.mesh != null: node.mesh.set_meta("coplanar_scanned", true)
+## A moving part resting on the map (a lift platform) shares its plane with the floor; the original's draw order puts it in front.
+static func raise(root: Node3D) -> void:
+	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if node.mesh == null or node.skin != null or bool(node.mesh.get_meta("coplanar_raised", false)): continue
+		var surfaces := {}
+		for surface in node.mesh.get_surface_count():
+			var layers := {}; var arrays := node.mesh.surface_get_arrays(surface); var indices: Variant = arrays[Mesh.ARRAY_INDEX]; var count: int = indices.size() if indices is PackedInt32Array and not indices.is_empty() else arrays[Mesh.ARRAY_VERTEX].size()
+			for triangle in count / 3: layers[triangle] = 1
+			surfaces[surface] = layers
+		_raise_faces(node, surfaces); node.mesh.set_meta("coplanar_raised", true)
+		for surface in node.mesh.get_surface_count():
+			var material := node.get_active_material(surface) as ShaderMaterial
+			if material != null: material.set_shader_parameter("coplanar_overlay_flags", true)
+static func _raise_faces(node: MeshInstance3D, surfaces: Dictionary) -> void:
+	var original: Mesh = node.mesh; var id := original.get_instance_id()
+	if mesh_cache.has(id): node.mesh = mesh_cache[id]; return
+	var replacement := ArrayMesh.new(); replacement.resource_name = original.resource_name
+	for surface in original.get_surface_count():
+		var arrays := _expanded_arrays(original.surface_get_arrays(surface)); var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]; var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] is PackedColorArray else PackedColorArray()
+		if not arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array or arrays[Mesh.ARRAY_NORMAL].is_empty():
+			var normals := PackedVector3Array(); normals.resize(vertices.size())
+			for triangle in vertices.size() / 3:
+				var first := triangle * 3; var normal := (vertices[first + 1] - vertices[first]).cross(vertices[first + 2] - vertices[first]).normalized()
+				for corner in 3: normals[first + corner] = normal
+			arrays[Mesh.ARRAY_NORMAL] = normals
+		if colors.is_empty(): colors.resize(vertices.size()); colors.fill(Color.WHITE)
+		for vertex in colors.size(): var color := colors[vertex]; color.a = 1.0; colors[vertex] = color
+		var layers: Dictionary = surfaces.get(surface, {})
+		for triangle: int in layers:
+			for corner in 3: var vertex := triangle * 3 + corner; var color := colors[vertex]; color.a = float(layers[triangle]) / 255.0; colors[vertex] = color
+		arrays[Mesh.ARRAY_COLOR] = colors; replacement.add_surface_from_arrays(original.surface_get_primitive_type(surface), arrays)
+		if replacement.get_surface_count() != surface + 1: return
+		replacement.surface_set_material(surface, original.surface_get_material(surface)); replacement.surface_set_name(surface, original.surface_get_name(surface))
+	replacement.set_meta("coplanar_overlays", true); replacement.set_meta("coplanar_scanned", true); mesh_cache[id] = replacement; node.mesh = replacement
 static func _expanded_arrays(arrays: Array) -> Array:
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array()
 	if indices.is_empty(): return arrays.duplicate()
@@ -58,38 +72,47 @@ static func collect(root: Node3D) -> Array[Dictionary]:
 		if _scannable(node): scannable.append(node)
 	result.append_array(_cross_entries(scannable))
 	return result
+## Transforms stay out of warm(): a coroutine still suspended at exit keeps its locals, and a Transform3D, Basis or AABB among them crashes the engine at shutdown.
+static func _start_scan(node: MeshInstance3D, face_flags: bool) -> Dictionary:
+	var partial := _placement(node); var scan_key := "%s|%s|%s|%s" % [node.mesh.resource_path, var_to_str(node.global_transform), face_flags, partial] if node.mesh.resource_path.contains("::") else ""
+	if scan_key.is_empty() or scan_cache.has(scan_key): return {}
+	var job := {"scan_key": scan_key, "holder": {}, "task": -1}
+	if OS.has_feature("nothreads"): _scan_job(_surface_data(node), node.global_transform, face_flags, partial, job["holder"])
+	else: job["task"] = AssetStore.add_task(_scan_job.bind(_surface_data(node), node.global_transform, face_flags, partial, job["holder"]))
+	return job
 static func warm(root: Node3D) -> void:
 	var tree := root.get_tree(); var jobs: Array[Dictionary] = []; var face_flags := bool(root.get_meta("native_map_face_flags", false))
-	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		if not is_instance_valid(node) or not node.is_inside_tree(): break
+	for item: Variant in root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(item) or not item.is_inside_tree(): break
+		var node := item as MeshInstance3D
 		if not _scannable(node): continue
-		var partial := _placement(node); var scan_key := "%s|%s|%s|%s" % [node.mesh.resource_path, var_to_str(node.global_transform), face_flags, partial] if node.mesh.resource_path.contains("::") else ""
-		if scan_key.is_empty() or scan_cache.has(scan_key): continue
-		var job := {"scan_key": scan_key, "holder": {}}; job["task"] = -1
-		if OS.has_feature("nothreads"): _scan_job(_surface_data(node), node.global_transform, face_flags, partial, job["holder"])
-		else: job["task"] = WorkerThreadPool.add_task(_scan_job.bind(_surface_data(node), node.global_transform, face_flags, partial, job["holder"]))
+		var job := _start_scan(node, face_flags)
+		if job.is_empty(): continue
 		jobs.append(job)
 		await tree.process_frame
 	var cross_nodes: Array[MeshInstance3D] = []
-	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		if is_instance_valid(node) and node.is_inside_tree() and _scannable(node): cross_nodes.append(node)
+	for node: Node in root.find_children("*", "MeshInstance3D", true, false) if is_instance_valid(root) else []:
+		if node.is_inside_tree() and _scannable(node): cross_nodes.append(node)
 	var cross_signature := _cross_signature(cross_nodes); var cross_holder := {}; var cross_task := -1
 	if not cross_signature.is_empty() and not cross_cache.has(cross_signature):
-		var cross_jobs: Array = []; var cross_partners := _cross_partners(cross_nodes); var slice_start := Time.get_ticks_usec()
+		var cross_jobs: Array = []; var cross_partners := _cross_partners(cross_nodes); var slice_start := Time.get_ticks_usec(); var stale := false
 		for index: int in cross_partners:
-			if not is_instance_valid(cross_nodes[index]) or not cross_nodes[index].is_inside_tree(): cross_jobs.clear(); break
 			cross_jobs.append(_cross_job_data(cross_nodes, index, cross_partners))
-			if Time.get_ticks_usec() - slice_start > 1500: await tree.process_frame; slice_start = Time.get_ticks_usec()
-		if cross_jobs.is_empty(): cross_cache[cross_signature] = []
+			if Time.get_ticks_usec() - slice_start > 1500:
+				await tree.process_frame; slice_start = Time.get_ticks_usec()
+				stale = cross_nodes.any(func(other: Variant) -> bool: return not is_instance_valid(other) or not other.is_inside_tree())
+				if stale: break
+		if stale: pass
+		elif cross_jobs.is_empty(): cross_cache[cross_signature] = []
 		elif OS.has_feature("nothreads"): _cross_job(cross_jobs, cross_holder); cross_cache[cross_signature] = cross_holder["result"]
-		else: cross_task = WorkerThreadPool.add_task(_cross_job.bind(cross_jobs, cross_holder))
+		else: cross_task = AssetStore.add_task(_cross_job.bind(cross_jobs, cross_holder))
 	if cross_task >= 0:
 		while not WorkerThreadPool.is_task_completed(cross_task): await tree.process_frame
-		WorkerThreadPool.wait_for_task_completion(cross_task); cross_cache[cross_signature] = cross_holder["result"]
+		AssetStore.wait_task(cross_task); cross_cache[cross_signature] = cross_holder["result"]
 	for job in jobs:
 		if int(job["task"]) >= 0:
 			while not WorkerThreadPool.is_task_completed(int(job["task"])): await tree.process_frame
-			WorkerThreadPool.wait_for_task_completion(int(job["task"]))
+			AssetStore.wait_task(int(job["task"]))
 		scan_cache[job["scan_key"]] = job["holder"]["result"]
 static func _scan_job(surfaces: Array, world: Transform3D, face_flags: bool, partial: bool, holder: Dictionary) -> void: holder["result"] = _scan(surfaces, world, face_flags, partial)
 static func _collect_node(node: MeshInstance3D, root: Node3D, cacheable_only: bool = false) -> Array[Dictionary]:
@@ -130,11 +153,14 @@ static func _cross_partners(nodes: Array[MeshInstance3D]) -> Dictionary:
 	for first in nodes.size():
 		for second in range(first + 1, nodes.size()):
 			if not boxes[first].grow(0.01).intersects(boxes[second].grow(0.01)): continue
-			if not partners.has(first): partners[first] = []
-			if not partners.has(second): partners[second] = []
-			partners[first].append(boxes[second].grow(0.01)); partners[second].append(boxes[first].grow(0.01))
+			if not partners.has(first): partners[first] = PackedVector3Array()
+			if not partners.has(second): partners[second] = PackedVector3Array()
+			var other := boxes[second].grow(0.01); var own := boxes[first].grow(0.01)
+			partners[first].append_array([other.position, other.size]); partners[second].append_array([own.position, own.size])
 	return partners
-static func _cross_job_data(nodes: Array[MeshInstance3D], index: int, partners: Dictionary) -> Dictionary: return {"node_index": index, "placement": _placement(nodes[index]), "world": nodes[index].global_transform, "surfaces": _surface_data(nodes[index]), "partners": partners[index]}
+static func _cross_job_data(nodes: Array[MeshInstance3D], index: int, partners: Dictionary) -> Dictionary: return {"node_index": index, "placement": _placement(nodes[index]), "world": _packed_transform(nodes[index].global_transform), "surfaces": _surface_data(nodes[index]), "partners": partners[index]}
+## Cross jobs are held across frames by warm(), so they carry transforms and boxes as packed vectors.
+static func _packed_transform(value: Transform3D) -> PackedVector3Array: return PackedVector3Array([value.basis.x, value.basis.y, value.basis.z, value.origin])
 static func _cross_jobs(nodes: Array[MeshInstance3D]) -> Array:
 	var jobs: Array = []; var partners := _cross_partners(nodes)
 	for index: int in partners: jobs.append(_cross_job_data(nodes, index, partners))
@@ -143,14 +169,14 @@ static func _cross_job(jobs: Array, holder: Dictionary) -> void: holder["result"
 static func _cross_scan(jobs: Array) -> Array[Dictionary]:
 	var groups := {}; var result: Array[Dictionary] = []
 	for job: Dictionary in jobs:
-		var world: Transform3D = job["world"]
+		var columns: PackedVector3Array = job["world"]; var world := Transform3D(Basis(columns[0], columns[1], columns[2]), columns[3]); var partners: PackedVector3Array = job["partners"]
 		for item: Dictionary in job["surfaces"]:
 			var arrays: Array = item["arrays"]; var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]; var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array(); var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] is PackedColorArray else PackedColorArray(); var triangle_count := indices.size() / 3 if not indices.is_empty() else vertices.size() / 3
 			for triangle in triangle_count:
 				var i0 := int(indices[triangle * 3]) if not indices.is_empty() else triangle * 3; var i1 := int(indices[triangle * 3 + 1]) if not indices.is_empty() else triangle * 3 + 1; var i2 := int(indices[triangle * 3 + 2]) if not indices.is_empty() else triangle * 3 + 2
 				var points := [world * vertices[i0], world * vertices[i1], world * vertices[i2]]; var low: Vector3 = points[0].min(points[1]).min(points[2]); var near := false
-				for partner: AABB in job["partners"]:
-					if partner.intersects(AABB(low, (points[0].max(points[1]).max(points[2])) - low)): near = true; break
+				for box in range(0, partners.size(), 2):
+					if AABB(partners[box], partners[box + 1]).intersects(AABB(low, (points[0].max(points[1]).max(points[2])) - low)): near = true; break
 				if not near: continue
 				var normal: Vector3 = (points[1] - points[0]).cross(points[2] - points[0]); var doubled_area: float = normal.length()
 				if doubled_area <= 0.000001: continue

@@ -117,7 +117,6 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 	if "models" in only:
 		if not tasks: export_models(source, stages, report)
 		task("player", models.export_player); task("outfits", models.export_outfits); task("special_weapon_0f", models.export_extinguisher); task("player_effects", models.export_player_effects); task("special_modes", models.export_special_modes); task("weapon_stats", models.export_weapon_stats); task("special_weapon_05", lambda: models.export_special_weapon(5)); task("special_weapon_06", lambda: models.export_special_weapon(6)); task("special_weapon_0e", lambda: models.export_special_weapon(14)); task("special_weapon_03", lambda: models.export_special_weapon(3)); task("special_weapon_04", lambda: models.export_special_weapon(4)); task("special_weapon_10", lambda: models.export_special_weapon(16)); task("special_weapon_07", lambda: models.export_special_weapon(7)); task("special_weapon_08", lambda: models.export_special_weapon(8)); task("special_weapon_09", lambda: models.export_special_weapon(9)); task("special_weapon_0a", lambda: models.export_special_weapon(10)); task("special_weapon_0b", lambda: models.export_special_weapon(11)); task("special_weapon_0c", lambda: models.export_special_weapon(12)); task("special_weapon_11", lambda: models.export_special_weapon(17)); task("special_weapon_0d", lambda: models.export_special_weapon(13)); task("player_library", lambda: models.export_player_library(ROOT / "assets/library/players"))
-	if set(only) & {"world", "models"} and (not stages or "ST11" in stages): task("icefield_effects", models.export_icefield_effects)
 	if set(only) & {"world", "models"} and (not stages or "ST1D" in stages): task("arena_barriers", models.export_arena_barriers)
 	for clip_stage in ("ST1C", "ST25", "ST46"):
 		if "world" in only and (not stages or clip_stage in stages): task("player_clips_" + clip_stage, lambda clip_stage=clip_stage: cinematics.export_scene_player_clips(clip_stage))
@@ -126,6 +125,7 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 		for name, function in [("hud", ui.hud_cli), ("projectile", ui.export_projectile), ("menu", ui.export_menu), ("dialogue", ui.export_dialogue), ("mission_banner", ui.export_mission_banner), ("game_over", ui.export_game_over), ("title_font", ui.export_title_font)]: task(name, function)
 		task("fades", lambda: ui.export_fades(source, ROOT / "assets/fades")); task("slot_symbols", ui.export_slot_symbols)
 	if "audio" in only: task("audio", lambda: audio.export_audio(cue)); task("audio_library", lambda: audio.export_library(source, ROOT / "assets/library/audio")); task("zone_audio", lambda: audio.export_zone_audio(source)); task("game_over_audio", audio.export_game_over_audio)
+	if "audio" in only and (not stages or "ST57" in stages): task("credits_audio", audio.export_credits)
 	if "audio" in only and cue is not None and (not stages or "ST0B" in stages): task("scene_audio", lambda: cinematics.export_scene_audio(cue, source / "DAT", ROOT / "assets/levels/ST0B/audio"))
 	if "cinematics" in only: task("opening", cinematics.export_opening); task("opening_effects", cinematics.export_opening_effects); task("intro_scene", cinematics.export_intro_scene); task("intro_player", lambda: cinematics.export_scene_player_clips("ST39")); task("flutter_exhaust", cinematics.export_flutter_exhaust)
 	if "media" in only:
@@ -138,6 +138,7 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 	if "world" in only:
 		for scripted_stage in ["ST04", "ST08", *models.INTERIOR_SCRIPT_BINDINGS]:
 			if not stages or scripted_stage in stages: task("scripted_actors_" + scripted_stage, lambda scripted_stage=scripted_stage: models.export_stage_scripted_actors(source / "DAT", ROOT / "assets/levels" / scripted_stage, scripted_stage))
+	if set(only) & {"world", "models"} and (not stages or "ST11" in stages): task("icefield_effects", models.export_icefield_effects)
 	if "world" in only and (not stages or "ST1E" in stages): task("fire_mission", cinematics.export_fire_mission)
 	if "world" in only and (not stages or "ST3A" in stages): task("flight_scene", cinematics.export_flight_scene)
 	if "world" in only and (not stages or "ST08" in stages): task("landing_scene", cinematics.export_landing_scene)
@@ -158,6 +159,7 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 	if "world" in only and (not stages or "ST47" in stages): task("joseph_room_scene", cinematics.export_joseph_room_scene)
 	if "world" in only and (not stages or any(stage in stages for stage in world.SHOP_STAGES)): task("shops", world.export_shops)
 	if "world" in only and (not stages or world.DEVELOPMENT_STAGE in stages): task("development", world.export_development)
+	if "world" in only and (not stages or world.DIARY_STAGE in stages): task("diary", world.export_diary)
 	if "world" in only and not stages: task("actor_coverage", world.export_actor_coverage)
 	if "world" in only: task("lighting", world.lighting_cli); task("depth_cue", lambda: world.export_depth_cue(source / "DAT", ROOT / "assets/levels")); task("weather", lambda: world.export_weather(source / "DAT", ROOT / "assets/weather"))
 	if "world" in only: task("area_roofs", lambda: world.export_area_roofs(source / "DAT", ROOT / "assets/levels"))

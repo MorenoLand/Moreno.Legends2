@@ -1,5 +1,6 @@
 @tool
 extends Node3D
+const DIARY := preload("res://scripts/ui/menus/diary_menu.gd")
 signal prepared(success: bool)
 signal room_changed(stage: String, area: int)
 signal stage_transition_requested(route: Dictionary)
@@ -59,6 +60,7 @@ var dialogue_box: Control
 var event_script: Node
 var native_scenes: Node
 var event_flags: Dictionary = {}
+var diary_pending := false
 var actor_route: Dictionary = {}
 var actor_models: Dictionary = {}
 var preparation_finished := false
@@ -91,11 +93,10 @@ var audio_preparing := false
 var voice: AudioStreamPlayer
 var voice_manifests: Dictionary = {}
 var voice_hold := false
+var voice_queue: Array = []
 var voice_loading := false
 var voice_request := 0
-var data_tip_index := 0
 var data_talk_camera: Node3D
-const DATA_TIPS := ["Pass license exams to raise the challenge and qualify for better rewards.", "Town stores carry useful items and parts Roll may be able to develop.", "Inspect objects nearby; they can hide items or clues.", "In water, buoyancy lets you jump higher and lift heavier objects.", "Your relationships with the people you meet can affect what happens."]
 var native_context: Dictionary = {"native_save_byte14": 0, "native_save_byte16": 0, "native_save_word40": 0, "native_save_byte44": 1, "native_save_byte45": 1, "event_flags": {}}
 func _enter_tree() -> void:
 	if Engine.is_editor_hint():
@@ -116,7 +117,7 @@ func _ready() -> void:
 		return
 	$HUD.visible = true
 	player.set_physics_process(false)
-	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+	var manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(JSON.parse_string(FileAccess.get_file_as_string(manifest_path)), native_context)
 	if not manifest is Dictionary or not manifest.has("areas"):
 		push_error("Missing extracted level manifest: " + manifest_path)
 		preparation_finished = true
@@ -138,7 +139,9 @@ func _ready() -> void:
 	dialogue_box.message_started.connect(_dialogue_started)
 	dialogue_box.advance_blocker = _voice_holds_page
 	dialogue_box.preparation_blocker = func() -> bool: return voice_loading
-	player.input_blocker = func() -> bool: return bool(dialogue_box.get("active")) and int(event_script.active_window_state.get("window", 0)) != 4
+	dialogue_box.voice_playing = func() -> bool: return voice_loading or is_instance_valid(voice) and voice.playing
+	dialogue_box.message_finished.connect(func(_stage: String, _index: int) -> void: voice_queue.clear())
+	player.input_blocker = func() -> bool: return bool(dialogue_box.get("active")) and int(event_script.active_window_state.get("window", 0)) != 4 or is_instance_valid(get_node_or_null("RunnerHost")) and get_node("RunnerHost").player_held
 	player.camera_yaw_constraint = func(point: Vector3, yaw: float) -> float: return room_stream.doorway_camera_yaw(point, yaw, player.velocity) if streaming_rooms and is_instance_valid(room_stream) else yaw
 	event_script = Node.new(); event_script.name = "EventScript"; event_script.set_script(preload("res://scripts/world/core/event_script.gd")); add_child(event_script); event_script.configure(dialogue_box, "res://assets/dialogue/manifest.json", native_context); event_script.prepare_stage(stage)
 	event_script.native_context_changed.connect(_dialogue_context_changed)
@@ -233,7 +236,7 @@ func _ready() -> void:
 	player.died.connect(_player_died)
 	player.fired.connect(_on_player_fired)
 	player.special_sound_requested.connect(audio.play_sound)
-	player.loop_sound_requested.connect(audio.loop_sound)
+	player.loop_sound_requested.connect(audio.loop_sound); player.loop_bend_requested.connect(audio.bend_loop)
 	if is_instance_valid(player.hose): player.hose.gauge_changed.connect(_special_gauge.bind(15))
 	for id: int in player.shots: player.shots[id].gauge_changed.connect(_special_gauge.bind(id))
 	playable = await _select_area(initial_area)
@@ -242,10 +245,11 @@ func _ready() -> void:
 func _commit_story_state() -> void:
 	_sync_outfit_override()
 	var story := int(native_context.get("native_save_byte14", 0)); var pending := int(native_context.get("native_save_byte15", story))
-	if pending == story: return
-	var flags: Dictionary = native_context.get("event_flags", {})
-	for id in range(0x580, 0x660): flags.erase(id); flags.erase(str(id))
-	native_context["native_save_byte14"] = pending; native_context["event_flags"] = flags
+	if pending != story:
+		var flags: Dictionary = native_context.get("event_flags", {})
+		for id in range(0x580, 0x660): flags.erase(id); flags.erase(str(id))
+		native_context["native_save_byte14"] = pending; native_context["event_flags"] = flags
+	DIARY.unlock(native_context)
 func _select_area(index: int, transition: bool = false) -> bool:
 	_commit_story_state()
 	if streaming_rooms: return await _select_stream_room(index, transition)
@@ -302,6 +306,11 @@ func _select_stream_room(index: int, transition: bool = false) -> bool:
 			return false
 		player.reset_at(spawn_position)
 	_set_current_area(area)
+	# The room was initialised before the player stood in it; actors placed by the arrival position wait for that pose.
+	var room: Node3D = room_stream.room_root(stage, area)
+	if bool(room.get_meta("native_deferred_pose", false)):
+		await preload("res://scripts/world/actors/native_props.gd").initialize_into(room, stage, area, native_context)
+		room_stream._apply_room_lighting(room, stage, area)
 	player.set_physics_process(not transition)
 	game_hud.set_health(player.health, player.max_health)
 	previous_player_position = player.global_position
@@ -324,7 +333,7 @@ func _prepare_area(transition: bool = false) -> bool:
 				if int(parameters["area"]) == int(areas[area_picker.selected]["index"]): depth_cue_parameters = parameters; break
 	preload("res://scripts/world/rendering/native_material.gd").depth_cue(level, depth_cue_parameters)
 	preload("res://scripts/world/rendering/native_material.gd").depth_cue(player.player_model, depth_cue_parameters)
-	if is_instance_valid(sky): sky.set_flying(not (bool(depth_cue_parameters.get("enabled", false)) and depth_cue_parameters.get("far_rgb", [0, 0, 0]) == [0, 0, 0]))
+	if is_instance_valid(sky): sky.set_flying(not sky.black_room(depth_cue_parameters))
 	var first := true
 	for node in level.find_children("*", "MeshInstance3D", true, false):
 		var mesh_node := node as MeshInstance3D
@@ -332,13 +341,16 @@ func _prepare_area(transition: bool = false) -> bool:
 		var box: AABB = mesh_node.global_transform * mesh_node.get_aabb()
 		bounds = box if first else bounds.merge(box)
 		first = false
+		var solid := preload("res://scripts/world/core/native_floor.gd").trimesh(mesh_node.mesh)
+		if solid == null: continue
 		var body := StaticBody3D.new()
 		body.collision_layer = 1
 		body.collision_mask = 0
 		var shape := CollisionShape3D.new()
-		shape.shape = mesh_node.mesh.create_trimesh_shape()
+		shape.shape = solid
 		body.add_child(shape)
 		mesh_node.add_child(body)
+		if preload("res://scripts/world/core/native_floor.gd").slender(mesh_node.mesh): continue
 		var camera_body := StaticBody3D.new()
 		camera_body.collision_layer = 4
 		camera_body.collision_mask = 0
@@ -377,7 +389,7 @@ func _prepare_area(transition: bool = false) -> bool:
 		var audio_stage := manifest_path.get_base_dir().get_file(); var audio_area := int(areas[area_picker.selected]["index"])
 		if await audio.set_stage(audio_stage, audio_area, native_context): _drain_native_actor_audio(audio_stage, audio_area)
 	_queue_entry_scenes(level, manifest_path.get_base_dir().get_file(), int(areas[area_picker.selected]["index"]))
-	if manifest_path.get_base_dir().get_file() == "ST1E":
+	if manifest_path.get_base_dir().get_file() == "ST1E" and not preload("res://scripts/world/actors/native_props.gd").runner_owned("ST1E"):
 		if fire_mission == null:
 			fire_mission = preload("res://scripts/world/missions/fire/fire_mission.gd").new(); fire_mission.name = "FireMission"; add_child(fire_mission)
 			if not fire_mission.configure(self): fire_mission.queue_free(); fire_mission = null
@@ -508,6 +520,7 @@ func restore_state(state: Dictionary) -> bool:
 	player.zenny = int(saved.get("zenny", 0))
 	player.inventory = saved.get("inventory", player.inventory).duplicate(true)
 	player.equipment = saved.get("equipment", player.equipment).duplicate(true)
+	while player.equipment["buster_parts"].size() < 3: player.equipment["buster_parts"].append("")
 	player.equipped_special = int(saved.get("equipped_special", 0)); player.special_usable = bool(saved.get("special_usable", true))
 	play_time_seconds = minf(float(state.get("play_time_seconds", 0.0)), PLAY_TIME_LIMIT)
 	native_context["native_wallet"] = player.zenny; sync_items(); _sync_outfit_override()
@@ -631,10 +644,18 @@ func _native_dialogue_command(stage: String, index: int, opcode: int, arguments:
 		if opcode == 0x15 and not effect.is_empty(): data_talk_camera.setup(effect)
 		elif opcode == 0x2C and not effect.is_empty(): player.player_model.visible = bool(effect["set"])
 	if str(source.get("effect", "")) == "native_sound_cue": audio.play_sound(int(source["sound_id"]))
-	if opcode == 0x1A and source.has("xa_id"): play_voice(stage, int(source["xa_id"]) & 0xFFFF)
+	elif str(source.get("effect", "")) == "player_health_add": player.add_health(int(source["delta"]))
+	elif str(source.get("effect", "")) == "player_energy_add":  # the only amount in the data is 30000, more than any weapon holds
+		if is_instance_valid(player.hose) and player.hose.has_method("refill_energy"): player.hose.refill_energy()
+		for shot: Node in player.shots.values(): shot.refill_energy()
+	if opcode == 0x1A and source.has("xa_id"):
+		# A second line on the same page follows FB 1B and starts when the first one has ended.
+		if bool(source.get("after_voice", false)): voice_queue.append([stage, int(source["xa_id"]) & 0xFFFF])
+		else: voice_queue.clear(); play_voice(stage, int(source["xa_id"]) & 0xFFFF)
 	if opcode == 0x0C: voice_hold = true
 	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FF and preload("res://scripts/ui/menus/shop_menu.gd").supports(stage): shop_pending = true; shop_stage = stage; _release_shop_message.call_deferred()
-	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FD and stage == "ST04" and FileAccess.file_exists("res://assets/development/development.json"): development_pending = true
+	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == 0x6FD and stage in ["ST04", "ST19"] and FileAccess.file_exists("res://assets/development/development.json"): development_pending = true
+	if opcode == 0x26 and arguments.size() == 2 and (int(arguments[0]) << 8 | int(arguments[1])) == DIARY.OPEN_FLAG and stage == DIARY.DIARY_STAGE and FileAccess.file_exists("res://assets/diary/diary.json"): diary_pending = true
 	if opcode == 0x3C and str(source.get("effect", "")) == "stage_request" and stage == "ST04" and str(source["destination_stage"]) == "ST01" and int(source["destination_area"]) == 0 and (bool(get_parent().get("flutter_fly_anytime")) or preload("res://scripts/world/flutter/flutter_travel.gd").available(self)): flutter_pending = true
 	elif opcode == 0x3C and str(source.get("effect", "")) == "stage_request": _begin_message_stage_request.call_deferred(source)
 	var mutation: Dictionary = source.get("native_context_mutation", {})
@@ -648,10 +669,11 @@ func _run_shop() -> void:
 	shop_pending = false
 	var flags: Dictionary = native_context.get("event_flags", {}); var shop := preload("res://scripts/ui/menus/shop_menu.gd").new(); $HUD.add_child(shop)
 	await shop.run(self, shop_stage, 1 if bool(flags.get(0x6FE, flags.get("1790", false))) else 0)
+	for id in [0x6FF, "1791"]: flags.erase(id)
 	if is_instance_valid(shop): shop.queue_free()
 func _run_development() -> void:
 	development_pending = false
-	var scene_path := "res://assets/levels/ST04/scene_30.json"
+	var scene_path := "res://assets/levels/%s/scene_30.json" % manifest_path.get_base_dir().get_file()
 	if not FileAccess.file_exists(scene_path): await preload("res://scripts/ui/menus/development_menu.gd").open(self); return
 	# Scene 0x30: the Lab (area 2) with Roll, a fixed camera and the menu, then back to the saved pose on the bridge.
 	var area := int(areas[area_picker.selected]["index"]); var parent: Node3D = room_stream.room_root(manifest_path.get_base_dir().get_file(), area) if streaming_rooms else level
@@ -674,6 +696,9 @@ func _dialogue_started(_stage: String, _index: int) -> void:
 func _voice_holds_page() -> bool:
 	voice_hold = voice_hold and is_instance_valid(voice) and voice.playing
 	return voice_hold
+func _next_voice() -> void:
+	if voice_queue.is_empty(): return
+	var next: Array = voice_queue.pop_front(); play_voice(str(next[0]), int(next[1]))
 func play_voice(stage: String, id: int) -> void:
 	voice_request += 1; var request := voice_request; voice_loading = true
 	if (id & 0x7FFF) >= 0x7F00: stage = "COMMON"
@@ -696,11 +721,11 @@ func play_voice(stage: String, id: int) -> void:
 	if request != voice_request: return
 	voice_loading = false
 	if stream == null or not is_inside_tree(): return
-	if not is_instance_valid(voice): voice = AudioStreamPlayer.new(); voice.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; add_child(voice)
+	if not is_instance_valid(voice): voice = AudioStreamPlayer.new(); voice.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; voice.finished.connect(_next_voice); add_child(voice)
 	voice.stream = stream; voice.play()
 func _update_nearest_map_interaction() -> void:
 	nearest_map_interaction = {}
-	if loading or areas.is_empty() or player.health < 0 or not player.special_action.is_empty() or not player.hurt_phase.is_empty() or not player.interaction_role.is_empty(): return
+	if loading or bool(dialogue_box.get("active")) or areas.is_empty() or player.health < 0 or not player.special_action.is_empty() or not player.hurt_phase.is_empty() or not player.interaction_role.is_empty(): return
 	var stage := manifest_path.get_base_dir().get_file(); var area := int(areas[area_picker.selected]["index"])
 	if not map_interaction_cache.has(stage):
 		var path := "res://assets/levels/%s/doors.json" % stage; var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null; map_interaction_cache[stage] = value.get("map_interactions", []) if value is Dictionary else []
@@ -714,6 +739,13 @@ func _update_nearest_map_interaction() -> void:
 				nearest_map_interaction = interaction.duplicate(); nearest_map_interaction["target_point"] = wheel.global_position; return
 		if preload("res://scripts/world/core/native_transition.gd").manual_contact(interaction, _room_local_position(), player.player_model.rotation.y):
 			nearest_map_interaction = interaction.duplicate(); var contact: Dictionary = interaction["native_contacts"][0]; var raw: Array = contact["contact_raw"]; nearest_map_interaction["target_point"] = player.global_position - _room_local_position() + Vector3(-float(raw[0]), -float(raw[1]), float(raw[2])) / 256.0 + Vector3.UP * player.body_height; return
+## The point an examine box gives its conversation's camera (GAME 0x800B81F0 passes the box's own position to 0x800BE330).
+func _examine_focus(interaction: Dictionary) -> Node3D:
+	var contacts: Array = interaction.get("native_contacts", [])
+	if contacts.is_empty() or is_instance_valid(data_talk_camera): return null
+	var raw: Array = contacts[0]["contact_raw"]; var point := Node3D.new(); add_child(point)
+	point.global_position = player.global_position - _room_local_position() + Vector3(-float(raw[0]), -float(raw[1]), float(raw[2])) / 256.0
+	return point
 func _use_map_interaction(interaction: Dictionary) -> void:
 	if loading: return
 	if not preload("res://scripts/world/actors/native_props.gd")._conditions_met(interaction.get("availability", {}).get("all", []), native_context, int(areas[area_picker.selected]["index"])): return
@@ -723,10 +755,22 @@ func _use_map_interaction(interaction: Dictionary) -> void:
 		if await preload("res://scripts/world/flutter/flutter_travel.gd").run(self, bool(get_parent().get("flutter_fly_anytime"))): return
 		loading = false; area_picker.disabled = false; player.set_physics_process(true); return
 	var slots: bool = preload("res://scripts/ui/menus/slot_machine.gd").applies(stage, int(interaction["runtime_index"]))
+	var focus := _examine_focus(interaction)
+	if is_instance_valid(focus): data_talk_camera = preload("res://scripts/world/actors/native_talk_camera.gd").new(); add_child(data_talk_camera); data_talk_camera.configure(player, focus)
 	var success: bool = slots or await event_script.play_bound_message(stage, str(interaction["source_bank_pointer"]), int(interaction["runtime_index"]), str(interaction["source_function"]), null, int(interaction.get("window", 0)))
 	if not is_inside_tree(): return
 	if not success: push_error("Native map interaction did not execute in %s:%d" % [stage, int(interaction["runtime_index"])])
 	if slots: await preload("res://scripts/ui/menus/slot_machine.gd").play(self, $HUD)
+	if is_instance_valid(focus):
+		if diary_pending and is_instance_valid(data_talk_camera):
+			# The diary scene opens on the finished close-up and hands the camera back to the conversation when it closes (ST05 0x800E7850), so only then does it return.
+			diary_pending = false; player.player_model.visible = false; await data_talk_camera.wait_until_ready(); await DIARY.open(self)
+			if not is_inside_tree(): return
+		if is_instance_valid(data_talk_camera): data_talk_camera.begin_return(not success); await data_talk_camera.wait_until_ready()
+		if not is_inside_tree(): return
+		if is_instance_valid(data_talk_camera): data_talk_camera.finish(); data_talk_camera = null
+		focus.queue_free()
+	if diary_pending: diary_pending = false; await DIARY.open(self)
 	loading = false; area_picker.disabled = false; player.set_physics_process(true)
 func native_scene_area(area: int, position_raw: Array, facing_raw: int) -> bool:
 	var index := -1
@@ -744,7 +788,9 @@ func _queue_entry_scenes(parent: Node3D, stage: String, area: int) -> void:
 	for trigger: Dictionary in _scene_triggers(stage):
 		var key := "%s:%d" % [stage, int(trigger["scene_id"])]
 		if not trigger.has("entry_area") or float(area) not in (trigger["entry_area"] if trigger["entry_area"] is Array else [float(trigger["entry_area"])]) or entry_scene_latch.has(key) or trigger.has("native_save_byte14") and int(native_context.get("native_save_byte14", 0)) != int(trigger["native_save_byte14"]) or trigger.get("requires_event_flags_set", []).any(func(id: Variant) -> bool: return not _native_event_set(int(id))) or trigger.get("requires_event_flags_clear", []).any(func(id: Variant) -> bool: return _native_event_set(int(id))): continue
-		entry_scene_latch[key] = true; set_scene_presentation(true); var pending: Array = preload("res://scripts/world/actors/native_props.gd").pending_scene_requests(parent); pending.append({"key": "%s:%d:entry:%d" % [stage, area, int(trigger["scene_id"])], "stage": stage, "area": area, "source_function": str(trigger["source_function"]), "argument": int(trigger["scene_id"]), "status": "pending_native_scene"}); parent.set_meta("native_pending_scene_requests", pending)
+		entry_scene_latch[key] = true; set_scene_presentation(true)
+		if preload("res://scripts/runner/runner_host.gd").plays_scene(stage, int(trigger["scene_id"]), native_context): continue
+		var pending: Array = preload("res://scripts/world/actors/native_props.gd").pending_scene_requests(parent); pending.append({"key": "%s:%d:entry:%d" % [stage, area, int(trigger["scene_id"])], "stage": stage, "area": area, "source_function": str(trigger["source_function"]), "argument": int(trigger["scene_id"]), "status": "pending_native_scene"}); parent.set_meta("native_pending_scene_requests", pending)
 func _sync_outfit_override() -> void:
 	var rule: Dictionary = player.weapon_stats.data["outfit_override"]; var flags: Dictionary = native_context.get("event_flags", {}); var stage := manifest_path.get_base_dir().get_file(); var set_flag := func(id: int, value: bool): flags[id] = value; flags.erase(str(id)); native_context["event_flags"] = flags
 	var flag := func(id: int) -> bool: return bool(flags.get(id, flags.get(str(id), false)))
@@ -760,7 +806,7 @@ func _native_context_changed(stage: String, area: int) -> void:
 	var scene_parent: Node3D = room_stream.room_root(stage, area) if streaming_rooms else level
 	if not is_instance_valid(scene_parent): return
 	for trigger: Dictionary in _scene_triggers(stage):
-		if not trigger.has("event_flag"): continue
+		if not trigger.has("event_flag") or preload("res://scripts/runner/runner_host.gd").plays_scene(stage, int(trigger["scene_id"]), native_context): continue
 		var flags: Dictionary = native_context.get("event_flags", {}); var id := int(trigger["event_flag"])
 		if not bool(flags.get(id, flags.get(str(id), false))): continue
 		flags[id] = false; flags[str(id)] = false; native_context["event_flags"] = flags
@@ -772,8 +818,8 @@ func _stream_room_activated(stage: String, area: int) -> void:
 	depth_cue_parameters = preload("res://scripts/world/rendering/native_material.gd").area_parameters("res://assets/levels/%s/lighting.json" % stage, area)
 	preload("res://scripts/world/rendering/native_material.gd").depth_cue(player.player_model, depth_cue_parameters)
 	# Black depth-cue rooms (mine, ruins) draw a black backdrop instead of the sky, matching the far colour the geometry fades to.
-	var black_room: bool = bool(depth_cue_parameters.get("enabled", false)) and depth_cue_parameters.get("far_rgb", [0, 0, 0]) == [0, 0, 0]
 	if is_instance_valid(sky):
+		var black_room: bool = sky.black_room(depth_cue_parameters)
 		sky.set_flying(not black_room)
 		if black_room: sky.set_fog(false, depth_cue_parameters)
 	var old_stage := manifest_path.get_base_dir().get_file()
@@ -940,7 +986,19 @@ func _physics_process(_delta: float) -> void:
 		if OS.is_debug_build(): push_warning("Player fell outside level collision in %s:%d at %s; restoring %s" % [manifest_path.get_base_dir().get_file(), int(areas[area_picker.selected]["index"]), player.global_position, spawn_position])
 		player.reset_at(spawn_position)
 	player.gravity_modifier = preload("res://scripts/world/core/native_gravity.gd").modifier(manifest_path.get_base_dir().get_file(), native_context)
+	_update_floor_hazard()
 	_update_enemy_warning()
+var hazard_boxes: Array = []
+var hazard_room := ""
+## The floor hazard under the player: contact boxes of kind 0x1100 (GAME 0x800B8588), strict in height, type in the low mask bits.
+func _update_floor_hazard() -> void:
+	var area := int(areas[area_picker.selected]["index"]); var room := "%s:%d" % [manifest_path, area]
+	if room != hazard_room: hazard_room = room; hazard_boxes = preload("res://scripts/world/core/native_floor.gd").active_boxes(native_floor_collision, area, native_context).filter(func(box: Dictionary) -> bool: return int(box["kind"]) >> 8 == 0x11)
+	player.hazards.contact = -1
+	if hazard_boxes.is_empty(): return
+	var raw := _room_local_position() * Vector3(-256.0, -256.0, 256.0)
+	for box: Dictionary in hazard_boxes:
+		if raw.x >= float(box["x"][0]) and raw.x <= float(box["x"][1]) and raw.z >= float(box["z"][0]) and raw.z <= float(box["z"][1]) and raw.y > float(box["y"][0]) and raw.y < float(box["y"][1]): player.hazards.contact = int(box["mask"]) & 3; return
 func _player_died() -> void:
 	if is_instance_valid(audio) and audio.music != null: create_tween().tween_property(audio.music, "volume_linear", 0.0, 90.0 / 25.0)
 	await transition_overlay.request(0x14)
@@ -1088,18 +1146,22 @@ func _run_data_menu(npc: Node3D, stage: String, bank: String, message_call: Stri
 				await menu_host.open_data_save_menu()
 			continue
 		if selected == 0:
-			player.refill_health()
-			if is_instance_valid(player.hose) and player.hose.has_method("refill_energy"): player.hose.refill_energy()
-			for shot: Node in player.shots.values(): shot.refill_energy()
 			await event_script.play_bound_message(stage, bank, recharge_index, message_call, npc); return false
 		if selected == 1:
-			await _present_data_text(stage, DATA_TIPS[posmod(data_tip_index, DATA_TIPS.size())]); data_tip_index += 1
+			await _run_data_topics(npc, stage, recharge_index + 2)
 			if not is_inside_tree(): return true
 			continue
 		return selected >= 4
 	return false
-func _present_data_text(stage: String, text: String) -> void:
-	await dialogue_box.present_message(stage, {"index": -1, "text": text})
+# "What should I do?" plays the menu's own message: a hint for the place, a topic menu (ST40, ST4C, ST56), or FB 26 06F9, which opens the shared topic bank (ST17: message actor +0xE of its stage bank).
+func _run_data_topics(npc: Node3D, stage: String, index: int) -> void:
+	var messages: Dictionary = event_script.get("entries")[stage]
+	if not messages.has(index): return
+	if not messages[index]["native_commands"].any(func(command: Dictionary) -> bool: return str(command["opcode"]) == "0x26" and str(command["raw_arguments_hex"]) == "06f9"):
+		await event_script.play_message(stage, index, "", npc); return
+	if not await event_script.prepare_stage_async("DATA_TOPICS"): return
+	var shared: bool = stage in event_script.get("banks")["DATA_TOPICS"]["stages"]; var private: Array = npc.get_meta("native_actor_source", {}).get("native_private_raw", [0, 0, 0, 0])
+	if shared or int(private[2]) != 0: await event_script.play_message("DATA_TOPICS" if shared else stage, 0 if shared else int(private[2]), "", npc)
 func _update_nearest_door() -> void:
 	nearest_door = {}
 	if loading or areas.is_empty(): return
@@ -1165,7 +1227,7 @@ func _lift_for(route: Dictionary) -> Node:
 	var lift: Variant = route.get("native_lift", null)
 	if not lift is Dictionary: return null
 	for node: Node in get_tree().get_nodes_in_group("native_mine_lifts"):
-		if is_instance_valid(node) and is_ancestor_of(node) and str(node.get_meta("native_actor_source", {}).get("source_ram", "")).to_lower() == str(lift["pad_ram"]): return node.get_meta("native_item_controller")
+		if is_instance_valid(node) and is_ancestor_of(node) and str(node.get_meta("native_actor_source", {}).get("source_ram", node.get_meta("native_actor_source", {}).get("source_record_ram", ""))).to_lower() == str(lift["pad_ram"]): return node.get_meta("native_item_controller")
 	return null
 func _story_routes(list: Array) -> Array:
 	var story := int(native_context.get("native_save_byte15", native_context.get("native_save_byte14", 0))); var result: Array = []
@@ -1202,7 +1264,7 @@ func _load_room_stage_data(stage: String) -> bool:
 	if room_stream == null or not room_stream.has_stage(stage) or not await AssetStore.ensure_stage(stage): return false
 	var stage_path := "res://assets/levels/%s/manifest.json" % stage
 	if not FileAccess.file_exists(stage_path): return false
-	var stage_manifest: Variant = await room_stream.read_json_threaded(stage_path)
+	var stage_manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(await room_stream.read_json_threaded(stage_path), native_context)
 	if not stage_manifest is Dictionary or not stage_manifest.has("areas"): return false
 	var route_path := "res://assets/levels/%s/doors.json" % stage; var route_data: Variant = await room_stream.read_json_threaded(route_path); var actor_path := "res://assets/levels/%s/npcs.json" % stage; var actor_data: Variant = await room_stream.read_json_threaded(actor_path); var models := {}
 	if actor_data is Dictionary:
@@ -1505,7 +1567,7 @@ func _change_stage(stage: String) -> bool:
 	if not await AssetStore.ensure_stage(stage): return false
 	var path := "res://assets/levels/%s/manifest.json" % stage
 	if not FileAccess.file_exists(path): return false
-	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(JSON.parse_string(FileAccess.get_file_as_string(path)), native_context)
 	if not manifest is Dictionary or not manifest.has("areas"): return false
 	stage_events[manifest_path.get_base_dir().get_file()] = event_flags.duplicate()
 	event_flags = stage_events.get(stage, {}).duplicate()

@@ -42,12 +42,35 @@ static func _place_craft(host: Node3D, parent: Node3D, craft: Dictionary) -> voi
 		if mesh.mesh == null: continue
 		for layer in [1, 4]:
 			var body := StaticBody3D.new(); body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = mesh.mesh.create_trimesh_shape(); body.add_child(shape); mesh.add_child(body)
-static func land(host: Node3D, hull: Node3D) -> bool:
-	if not is_instance_valid(hull): return false
-	var stage := str(host.manifest_path.get_base_dir().get_file()); var data := descriptor(stage); var source := descriptor("ST08"); var point: Array = source["position_raw"]; var origin := Vector3(-float(point[0]), -float(point[1]), float(point[2])) / 256.0; var basis := Basis(Vector3.UP, hull.global_rotation.y); var rig := Node3D.new(); host.add_child(rig); rig.name = "FlutterLanding"; rig.global_transform = Transform3D(basis, hull.global_position - basis * origin); hull.hide()
+static func _hide_waiting(host: Node3D) -> Array[Node3D]:
 	var waiting: Array[Node3D] = []
 	for node: Node3D in host.find_children("*", "Node3D", true, false):
 		if node.visible and str(node.get_meta("native_spawn_set", "")).begins_with("controller"): node.hide(); waiting.append(node)
+	return waiting
+# The first arrival belongs to the stage's own area handler: true once its scene runs, false when it starts none (a later arrival).
+static func original(host: Node3D) -> bool:
+	var runner: Node = host.get_node_or_null("RunnerHost"); var scene := int(descriptor(str(host.manifest_path.get_base_dir().get_file())).get("landing_scene", -1))
+	if runner == null or runner.session == null or scene < 0 or not runner.plays_scene(runner.stage, scene, host.native_context): return false
+	host.player.set_physics_process(true)
+	while is_instance_valid(runner) and runner.is_inside_tree() and not runner.scene_mode and not runner.finished and runner.session.frame_count < 2: await host.get_tree().process_frame
+	if not is_instance_valid(runner): return true
+	if not runner.scene_mode: host.player.set_physics_process(false)
+	return runner.scene_mode
+# While the original code lands the Flutter, its own hull stands in for the parked one and the people of the stage are not there yet.
+static func scene_began(host: Node3D, runner: Node, scene: int) -> void:
+	if scene != int(descriptor(runner.stage).get("landing_scene", -1)): return
+	var waiting := _hide_waiting(host)
+	for node: Node3D in host.get_tree().get_nodes_in_group("parked_flutter_hulls"):
+		if host.is_ancestor_of(node) and node.visible: node.hide(); waiting.append(node)
+	while is_instance_valid(runner) and runner.scene_mode and runner.is_inside_tree(): await host.get_tree().process_frame
+	if not is_instance_valid(host) or not host.is_inside_tree(): return
+	for node: Node3D in waiting:
+		if is_instance_valid(node): node.show()
+	host.set_meta("native_landing_active", false)
+static func land(host: Node3D, hull: Node3D) -> bool:
+	if not is_instance_valid(hull): return false
+	var stage := str(host.manifest_path.get_base_dir().get_file()); var data := descriptor(stage); var source := descriptor("ST08"); var point: Array = source["position_raw"]; var origin := Vector3(-float(point[0]), -float(point[1]), float(point[2])) / 256.0; var basis := Basis(Vector3.UP, hull.global_rotation.y); var rig := Node3D.new(); host.add_child(rig); rig.name = "FlutterLanding"; rig.global_transform = Transform3D(basis, hull.global_position - basis * origin); hull.hide()
+	var waiting := _hide_waiting(host)
 	var success: bool = await host.native_scenes.run_scene(rig, "res://assets/levels/ST01/landing.json", int(data["area"]), false, {"0x800f2670": str(data["model_file"])})
 	for node: Node3D in waiting:
 		if is_instance_valid(node): node.show()

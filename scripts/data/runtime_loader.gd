@@ -1,5 +1,7 @@
 extends ResourceFormatLoader
 const EXTENSIONS := ["glb", "png"]
+static var built: Array[WeakRef] = []
+static var built_lock := Mutex.new()
 func _get_recognized_extensions() -> PackedStringArray: return PackedStringArray(EXTENSIONS)
 func _handles_type(type: StringName) -> bool: return type in [&"PackedScene", &"Texture2D", &"Texture", &"ImageTexture"]
 func _recognize_path(path: String, type: StringName) -> bool: return path.get_extension().to_lower() in EXTENSIONS and (type == &"" or _handles_type(type) and (type == &"PackedScene") == (path.get_extension().to_lower() == "glb")) and not FileAccess.file_exists(path + ".import") and FileAccess.file_exists(path)
@@ -18,7 +20,15 @@ func _load(path: String, _original_path: String, _use_sub_threads: bool, _cache_
 	_own(root, root, path)
 	for player: AnimationPlayer in root.find_children("*", "AnimationPlayer", true, false): _normalize(player, root)
 	var packed := PackedScene.new(); var error := packed.pack(root); root.free()
+	built_lock.lock(); built.append(weakref(packed)); built_lock.unlock()
 	return packed if error == OK else error
+## Empties every scene built here: a suspended coroutine still holds its PackedScene at shutdown, and freeing that scene's meshes after the servers are gone crashes the engine.
+static func release() -> void:
+	var empty := Node.new()
+	for reference in built:
+		var scene := reference.get_ref() as PackedScene
+		if scene != null: scene.pack(empty)
+	empty.free(); built.clear()
 func _own(node: Node, root: Node, path: String) -> void:
 	var mesh := (node as MeshInstance3D).mesh if node is MeshInstance3D else null
 	if mesh != null and mesh.resource_path.is_empty(): mesh.resource_path = path + "::" + str(mesh.get_instance_id())

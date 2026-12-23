@@ -6,6 +6,7 @@ var material: ShaderMaterial
 var sky: Sky
 var flying := false
 var canvas_backdrop := false
+var clear_black := false
 # A parked Flutter shows the dock (not the flight sky) through its windows and door.
 var parked := false
 func configure(view_camera: Camera3D, view_environment: Environment) -> bool:
@@ -19,12 +20,20 @@ func configure(view_camera: Camera3D, view_environment: Environment) -> bool:
 	material.set_shader_parameter("cloud_texture", load(path))
 	sky = Sky.new(); sky.radiance_size = Sky.RADIANCE_SIZE_32; sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL; sky.sky_material = material
 	set_flying(true); return true
+## An area whose depth cue fades to black has no sky. The manifest numbers are floats, so the colour is compared by value.
+static func black_room(depth_cue: Dictionary) -> bool:
+	return bool(depth_cue.get("enabled", false)) and (depth_cue.get("far_rgb", []) as Array).size() == 3 and (depth_cue["far_rgb"] as Array).all(func(channel: float) -> bool: return is_zero_approx(channel))
 func set_flying(value: bool) -> void:
 	flying = value
 	if environment == null or sky == null or canvas_backdrop: return
+	if clear_black: environment.background_mode = Environment.BG_COLOR; environment.background_color = Color.BLACK; return
 	environment.background_mode = Environment.BG_SKY if flying and not parked else previous_background; environment.sky = sky if flying and not parked else previous_sky
 func set_parked(value: bool) -> void:
 	parked = value; set_flying(flying)
+## The stage bound no colour bands (GAME 0x800BEF64 with a null table), so the original clears the frame to black behind the map.
+func set_clear_black(active: bool) -> void:
+	if active == clear_black: return
+	clear_black = active; set_flying(flying)
 # The original frame's own backdrop strips (the runner host draws them on a canvas layer below the 3D view) replace the generic sky while they exist.
 func set_canvas_backdrop(active: bool) -> void:
 	if environment == null or active == canvas_backdrop: return
@@ -48,7 +57,7 @@ func set_fog(enabled: bool, native_depth_queue: Dictionary = {}, traced_depth_qu
 			environment.fog_depth_begin = begin; environment.fog_depth_end = finish; environment.fog_depth_curve = log(clampf(dqb + scale / middle, 0.001, 0.999)) / log(0.5); environment.fog_light_color = Color(float(rgb[0]) / 255.0, float(rgb[1]) / 255.0, float(rgb[2]) / 255.0)
 	if canvas_backdrop: return
 	var background: Dictionary = native_depth_queue.get("background", {})
-	if bool(native_depth_queue.get("enabled", false)) and native_depth_queue.get("far_rgb", []) == [0, 0, 0]:
+	if clear_black or black_room(native_depth_queue):
 		environment.background_mode = Environment.BG_COLOR; environment.background_color = Color.BLACK
 	elif enabled and background.get("mode", "") == "solid":
 		var rgb: Array = background["rgb"]; var displayed := PackedInt32Array()

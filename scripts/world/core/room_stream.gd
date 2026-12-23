@@ -154,7 +154,7 @@ func set_parked_exterior(stage: String, area: int) -> bool:
 	if hull.is_empty(): return false
 	var hull_point: Array = hull["position_raw"]; exterior_anchor = Vector3(-float(hull_point[0]), -float(hull_point[1]), float(hull_point[2])) / 256.0
 	var manifest_path := "res://assets/levels/%s/manifest.json" % stage
-	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path)) if FileAccess.file_exists(manifest_path) else null
+	var manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(JSON.parse_string(FileAccess.get_file_as_string(manifest_path)) if FileAccess.file_exists(manifest_path) else null, native_context)
 	if not manifest is Dictionary: return false
 	var entry: Dictionary = {}
 	for candidate: Dictionary in manifest.get("areas", []):
@@ -307,22 +307,21 @@ func _ensure_room_loaded(stage: String, area: int) -> bool:
 	if not props_loaded:
 		props = preload("res://scripts/world/actors/native_props.gd")._read_manifest("res://assets/stage_props/manifest.json").get("stages", {})
 		props_loaded = true
-	var entry: Dictionary = room_info[key]; var scene_path := "res://assets/levels/%s/%s" % [stage, str(entry["file"])]; var scene: PackedScene = await _threaded_scene(scene_path)
+	var stage_manifest_path := "res://assets/levels/%s/manifest.json" % stage; var stage_manifest: Variant = preload("res://scripts/world/core/stage_archive.gd").resolve(await read_json_threaded(stage_manifest_path), native_context); var map_face_flags := false; var area_variants: Array = []; var scene_file := str(room_info[key]["file"])
+	if stage_manifest is Dictionary:
+		for area_entry: Dictionary in stage_manifest.get("areas", []):
+			if int(area_entry["index"]) == area: map_face_flags = bool(area_entry.get("native_map_face_flags_in_alpha", false)); area_variants = area_entry.get("placement_variants", []); scene_file = str(area_entry["file"]); break
+	var scene_path := "res://assets/levels/%s/%s" % [stage, scene_file]; var scene: PackedScene = await _threaded_scene(scene_path)
 	if scene == null:
 		loading_rooms.erase(key)
 		push_error("Cannot preload room " + scene_path)
 		return false
-	var stage_manifest_path := "res://assets/levels/%s/manifest.json" % stage; var stage_manifest: Variant = await read_json_threaded(stage_manifest_path); var map_face_flags := false; var area_variants: Array = []
-	if stage_manifest is Dictionary:
-		for area_entry: Dictionary in stage_manifest.get("areas", []):
-			if int(area_entry["index"]) == area: map_face_flags = bool(area_entry.get("native_map_face_flags_in_alpha", false)); area_variants = area_entry.get("placement_variants", []); break
 	var room := scene.instantiate() as Node3D; preload("res://scripts/world/flutter/room_variants.gd").apply_placements(room, area_variants, native_context); room.name = key.replace(":", "_"); room.position = room_offsets[key]; room.visible = key == active_room_key; room.set_meta("native_map_face_flags", map_face_flags); room.set_meta("native_stream_room_active", key == active_room_key)
 	await get_tree().process_frame
 	add_child(room); rooms[key] = room; var nodes: Dictionary = {}; mesh_nodes[key] = nodes
 	await get_tree().process_frame
 	await preload("res://scripts/world/core/native_coplanar_overlays.gd").warm(room)
 	preload("res://scripts/world/rendering/native_material.gd").apply(room)
-	if not bool(room_info[key].get("exterior", false)): preload("res://scripts/world/rendering/native_material.gd").open_streams(room)
 	await get_tree().process_frame
 	var slice_start := Time.get_ticks_usec()
 	for item in room.find_children("*", "MeshInstance3D", true, false):
@@ -371,12 +370,13 @@ func _load_room_props(room: Node3D, stage: String, area: int, excluded_roles: Ar
 	var current_flags: Variant = native_context.get("event_flags", {}); var flags_after: Dictionary = current_flags if current_flags is Dictionary else {}
 	if flags_before != flags_after and _room_key(stage, area) == active_room_key: native_context_changed.emit(stage, area)
 	if is_instance_valid(room): _apply_room_lighting(room, stage, area)
+static func _json_job(path: String, holder: Dictionary) -> void: holder["value"] = JSON.parse_string(FileAccess.get_file_as_string(path))
 func read_json_threaded(path: String) -> Variant:
 	if not FileAccess.file_exists(path): return null
 	if OS.has_feature("nothreads"): return JSON.parse_string(FileAccess.get_file_as_string(path))
-	var holder := {}; var task := WorkerThreadPool.add_task(func() -> void: holder["value"] = JSON.parse_string(FileAccess.get_file_as_string(path)))
+	var holder := {}; var task := AssetStore.add_task(_json_job.bind(path, holder))
 	while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
-	WorkerThreadPool.wait_for_task_completion(task)
+	AssetStore.wait_task(task)
 	return holder.get("value")
 var scene_inflight: Dictionary = {}
 func _threaded_scene(path: String) -> PackedScene:
@@ -391,7 +391,7 @@ func _threaded_scene_load(path: String) -> PackedScene:
 	if OS.has_feature("nothreads"): return load(path) as PackedScene
 	var status := ResourceLoader.load_threaded_get_status(path)
 	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-		var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true, ResourceLoader.CACHE_MODE_REUSE)
+		var request_error := AssetStore.request_threaded(path, "PackedScene")
 		if request_error != OK and request_error != ERR_BUSY: return null
 		status = ResourceLoader.load_threaded_get_status(path)
 	while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
@@ -471,12 +471,12 @@ func open_transition_door(stage: String, area: int, route: Dictionary, rate: flo
 	var portal := {"source": {"stage": stage, "area": area}, "destination": {"stage": str(route["destination_stage"]), "area": int(route["destination_area"])}, "source_panel": source, "source_native_door": route.get("native_door", {}), "source_slot": int(route["door_slot"]), "source_contact_raw": route["source_transform_raw"], "source_yaw_raw": int(route["source_transform_raw"][3]), "normal_axis": "x" if int(source["axis"]) == 0 else "z", "world_center": [center.x, center.y, center.z], "shared_panel_size": [float(bounds["max"][lateral]) - float(bounds["min"][lateral]), float(bounds["max"][1]) - float(bounds["min"][1])]}
 	var key := _portal_key(portal)
 	if transition_doors.has(key): return true
-	transition_doors[key] = portal
+	transition_doors[key] = portal; _stream_door(portal, true)
 	_refresh_native_floor_apertures(_room_key(stage, area))
 	_refresh_open_meshes(_room_key(stage, area), str(source["node"]))
 	_refresh_camera_layers()
 	if await _open_leaf(portal, true): _create_doorway_backing(portal, key); return true
-	transition_doors.erase(key)
+	transition_doors.erase(key); _stream_door(portal, false)
 	_refresh_native_floor_apertures(_room_key(stage, area))
 	_refresh_open_meshes(_room_key(stage, area), str(source["node"]))
 	_refresh_camera_layers()
@@ -493,7 +493,7 @@ func close_transition_door(stage: String, area: int, route: Dictionary) -> void:
 		portal_leaves.erase(key); leaf.queue_free()
 	if portal_depth_views.has(key): portal_depth_views[key].queue_free(); portal_depth_views.erase(key)
 	if portal_backings.has(key): portal_backings[key].queue_free(); portal_backings.erase(key)
-	transition_doors.erase(key)
+	transition_doors.erase(key); _stream_door(portal, false)
 	_refresh_native_floor_apertures(_room_key(stage, area))
 	_refresh_open_meshes(_room_key(stage, area), str(portal["source_panel"]["node"]))
 	_refresh_camera_layers()
@@ -797,11 +797,11 @@ func _create_doorway_backing(portal: Dictionary, key: String) -> void:
 	var axis := 0 if str(portal["normal_axis"]) == "x" else 2; var sign := _outward_sign(portal, true); var center: Array = portal["world_center"]; var sweep: AABB = portal_leaves[key].get_meta("sweep_bounds"); var far := (sweep.end[axis] if sign > 0.0 else sweep.position[axis]) - float(center[axis])
 	var quad := QuadMesh.new(); quad.size = Vector2(float(portal["shared_panel_size"][0]) + 0.2, float(portal["shared_panel_size"][1]) + 0.2); var material := StandardMaterial3D.new(); material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; material.albedo_color = Color.BLACK; material.cull_mode = BaseMaterial3D.CULL_DISABLED; material.disable_fog = true; quad.material = material
 	var backing := MeshInstance3D.new(); backing.name = "DoorwayBacking"; backing.mesh = quad; backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(backing); backing.global_position = Vector3(float(center[0]), float(center[1]), float(center[2])) + (Vector3.RIGHT if axis == 0 else Vector3.BACK) * (far + 0.05 * sign); backing.rotation.y = PI * 0.5 if axis == 0 else 0.0; portal_backings[key] = backing
-## The exterior side of a door shows the faces of its open-door stream range while the door is open (see native_material.set_stream_open).
+## Both sides of a door show the faces of its open-door stream range while the door is open and the shut door otherwise (see native_material.set_stream_open).
 func _stream_door(portal: Dictionary, open: bool) -> void:
 	for side in ["source", "destination"]:
 		var key := _room_key(str(portal[side]["stage"]), int(portal[side]["area"])); var panel: Variant = portal.get(side + "_panel", null)
-		if rooms.has(key) and panel is Dictionary and bool(room_info[key].get("exterior", false)): preload("res://scripts/world/rendering/native_material.gd").set_stream_open(rooms[key], str(panel["node"]), open)
+		if rooms.has(key) and panel is Dictionary: preload("res://scripts/world/rendering/native_material.gd").set_stream_open(rooms[key], str(panel["node"]), open)
 func _portal_by_key(key: String) -> Dictionary:
 	for portal: Dictionary in portal_layout:
 		if _portal_key(portal) == key: return portal
@@ -993,9 +993,10 @@ static func _triangle_key(a: Variant, b: Variant, c: Variant) -> String:
 	keys.sort(); return "%s|%s|%s" % [keys[0], keys[1], keys[2]]
 static func _as_vector3(value: Variant) -> Vector3: return value if value is Vector3 else Vector3(float(value[0]), float(value[1]), float(value[2]))
 func _add_collision(mesh_node: MeshInstance3D, mesh: Mesh, layers: Array[int] = [1, 4]) -> void:
-	var geometry := mesh.create_trimesh_shape()
+	var geometry := preload("res://scripts/world/core/native_floor.gd").trimesh(mesh)
 	if geometry == null: return
 	for layer: int in layers:
+		if layer == 4 and preload("res://scripts/world/core/native_floor.gd").slender(mesh): continue
 		var body := StaticBody3D.new(); body.name = "RoomCollision_%d" % layer; body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = geometry.duplicate() if layer == 4 else geometry
 		if layer == 4 and shape.shape is ConcavePolygonShape3D: (shape.shape as ConcavePolygonShape3D).backface_collision = true
 		body.add_child(shape); mesh_node.add_child(body)
@@ -1123,7 +1124,7 @@ func _shape_variants(room_key: String, node_name: String, mesh: Mesh, signature:
 	return camera_shape_cache[cache_key]
 func _finish_variant(variants: Dictionary) -> void:
 	if not variants.has("task"): return
-	if int(variants["task"]) >= 0: WorkerThreadPool.wait_for_task_completion(int(variants["task"]))
+	if int(variants["task"]) >= 0: AssetStore.wait_task(int(variants["task"]))
 	var vertices: PackedVector3Array = variants["holder"].get("vertices", PackedVector3Array()); var geometry: ConcavePolygonShape3D
 	if not vertices.is_empty(): geometry = ConcavePolygonShape3D.new(); geometry.set_faces(vertices)
 	if geometry != null: geometry.backface_collision = true
@@ -1141,7 +1142,7 @@ func _room_shape(room_key: String, node: MeshInstance3D, state: Dictionary = {})
 	if variants.has("shape"): return variants["shape"]
 	var clips: Array = state["clips"]
 	var geometry: ConcavePolygonShape3D
-	if clips.is_empty(): geometry = node.mesh.create_trimesh_shape() as ConcavePolygonShape3D
+	if clips.is_empty(): geometry = preload("res://scripts/world/core/native_floor.gd").trimesh(node.mesh)
 	else:
 		var vertices := _clip_room_faces(node.mesh.get_faces(), node.global_transform, clips)
 		if not vertices.is_empty(): geometry = ConcavePolygonShape3D.new(); geometry.set_faces(vertices)
@@ -1154,6 +1155,7 @@ func _room_shape(room_key: String, node: MeshInstance3D, state: Dictionary = {})
 static func _clip_room_faces(faces: PackedVector3Array, transform: Transform3D, clips: Array, camera: bool = false) -> PackedVector3Array:
 	var vertices := PackedVector3Array()
 	var inverse := transform.affine_inverse()
+	faces = preload("res://scripts/world/core/native_floor.gd").solid_faces(faces)
 	for index in range(0, faces.size(), 3):
 		var polygon: Array[Vector3] = [transform * faces[index], transform * faces[index + 1], transform * faces[index + 2]]
 		var polygons: Array = [polygon]
@@ -1186,8 +1188,8 @@ func _add_floor_support(room_key: String, portal: Dictionary, neighbor_is_source
 	if vertices.is_empty(): return
 	var arrays: Array = []; arrays.resize(Mesh.ARRAY_MAX); arrays[Mesh.ARRAY_VERTEX] = vertices; var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	for layer in [1, 4]:
-		var body := StaticBody3D.new(); body.name = "RoomFloorSupport_%s_%d" % [room_key.replace(":", "_"), layer]; body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = mesh.create_trimesh_shape()
-		if layer == 4: (shape.shape as ConcavePolygonShape3D).backface_collision = true
+		var body := StaticBody3D.new(); body.name = "RoomFloorSupport_%s_%d" % [room_key.replace(":", "_"), layer]; body.collision_layer = layer; body.collision_mask = 0; var shape := CollisionShape3D.new(); shape.shape = preload("res://scripts/world/core/native_floor.gd").trimesh(mesh)
+		if layer == 4 and shape.shape != null: (shape.shape as ConcavePolygonShape3D).backface_collision = true
 		body.add_child(shape); add_child(body); floor_supports[_mesh_key(room_key, _portal_key(portal)) + ":" + str(layer)] = body
 func _floor_support_node(room_key: String, mesh_node: MeshInstance3D, mesh: Mesh, axis: int, plane: float, outward: float) -> PackedVector3Array:
 	var cache_key := _mesh_key(room_key, str(mesh_node.name)) + "|" + str(mesh.get_instance_id()) + "|%d|%s|%s|%s" % [axis, plane, outward, body_radius]
@@ -1234,7 +1236,7 @@ func _evict_unused() -> void:
 func _collision_shape(room_key: String, node_name: String, mesh: Mesh, back: bool) -> Shape3D:
 	var shape_key := _mesh_key(room_key, node_name) + "|" + str(mesh.get_instance_id()) + ("|back" if back else "|plain")
 	if not collision_shape_cache.has(shape_key):
-		var shape := mesh.create_trimesh_shape()
+		var shape := preload("res://scripts/world/core/native_floor.gd").trimesh(mesh)
 		if back and shape is ConcavePolygonShape3D: (shape as ConcavePolygonShape3D).backface_collision = true
 		collision_shape_cache[shape_key] = shape
 	return collision_shape_cache[shape_key]
@@ -1318,7 +1320,7 @@ func _prep_node(room_key: String, node_name: String, active: bool, state: Dictio
 	if variants.has("shape") or variants.has("task"): return
 	var holder := {}; variants["holder"] = holder; variants["task"] = -1
 	if OS.has_feature("nothreads"): _clip_job(mesh.get_faces(), node.global_transform, state["clips"], holder)
-	else: variants["task"] = WorkerThreadPool.add_task(_clip_job.bind(mesh.get_faces(), node.global_transform, state["clips"], holder))
+	else: variants["task"] = AssetStore.add_task(_clip_job.bind(mesh.get_faces(), node.global_transform, state["clips"], holder))
 	prep_pending.append({"variants": variants, "player": active})
 static func _clip_job(faces: PackedVector3Array, transform: Transform3D, clips: Array, holder: Dictionary) -> void:
 	holder["vertices"] = _clip_room_faces(faces, transform, clips)

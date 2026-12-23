@@ -1,5 +1,5 @@
 extends RefCounted
-## PlayStation Geometry Transformation Engine (COP2) as used by the translated original code: RTPS, RTPT, MVMVA, NCLIP, OP, SQR, AVSZ3/4, GPF and GPL.
+## PlayStation Geometry Transformation Engine (COP2) as used by the translated original code: RTPS, RTPT, MVMVA, NCLIP, OP, DPCS, SQR, AVSZ3/4, GPF and GPL.
 
 const FLAG_ERROR_MASK := 0x7F87E000
 
@@ -9,6 +9,21 @@ var unr := PackedInt32Array()
 var trace: Variant = null
 ## When a dictionary: every projection stores its depth (SZ) under the packed screen position it produced, so that renderer packets can be carried back into the world.
 var depths: Variant = null
+## The rotation matrix unpacked from the control words c[0..4] (the keys) it was read from.
+var key0 := 0
+var key1 := 0
+var key2 := 0
+var key3 := 0
+var key4 := 0
+var m11 := 0
+var m12 := 0
+var m13 := 0
+var m21 := 0
+var m22 := 0
+var m23 := 0
+var m31 := 0
+var m32 := 0
+var m33 := 0
 
 
 func _init() -> void:
@@ -52,38 +67,6 @@ func _store_mac(index: int, value: int, shift: int) -> int:
 	return result
 
 
-func _push_sz(value: int) -> void:
-	d[16] = d[17]
-	d[17] = d[18]
-	d[18] = d[19]
-	if value < 0:
-		_flag(18)
-		value = 0
-	elif value > 0xFFFF:
-		_flag(18)
-		value = 0xFFFF
-	d[19] = value
-
-
-func _push_sxy(x: int, y: int) -> void:
-	d[12] = d[13]
-	d[13] = d[14]
-	if x < -0x400:
-		_flag(14)
-		x = -0x400
-	elif x > 0x3FF:
-		_flag(14)
-		x = 0x3FF
-	if y < -0x400:
-		_flag(13)
-		y = -0x400
-	elif y > 0x3FF:
-		_flag(13)
-		y = 0x3FF
-	d[14] = (x & 0xFFFF) | ((y & 0xFFFF) << 16)
-	d[15] = d[14]
-
-
 func _matrix(base: int) -> Array:
 	return [
 		[s16(c[base]), s16(c[base] >> 16), s16(c[base + 1])],
@@ -97,31 +80,6 @@ func _vector(index: int) -> Array:
 	return [s16(d[9]), s16(d[10]), s16(d[11])]
 
 
-func _divide(h: int, sz3: int) -> int:
-	if h >= sz3 * 2:
-		_flag(17)
-		return 0x1FFFF
-	var z := 0
-	var probe := sz3
-	if probe < 0x100:
-		z = 8
-		probe <<= 8
-	if probe < 0x1000:
-		z += 4
-		probe <<= 4
-	if probe < 0x4000:
-		z += 2
-		probe <<= 2
-	if probe < 0x8000:
-		z += 1
-	var n := h << z
-	var den := sz3 << z
-	var u := unr[(den - 0x7FC0) >> 7] + 0x101
-	den = (0x2000080 - den * u) >> 8
-	den = (0x0000080 + den * u) >> 8
-	return mini(0x1FFFF, ((n * den) + 0x8000) >> 16)
-
-
 func _rtp(index: int, sf: int, lm: bool) -> void:
 	var packed := d[2 * index]
 	var vx := ((packed & 0xFFFF) ^ 0x8000) - 0x8000
@@ -132,9 +90,24 @@ func _rtp(index: int, sf: int, lm: bool) -> void:
 	var w2 := c[2]
 	var w3 := c[3]
 	var shift := 12 * sf
-	var raw1 := (c[5] << 12) + (((w0 & 0xFFFF) ^ 0x8000) - 0x8000) * vx + ((((w0 >> 16) & 0xFFFF) ^ 0x8000) - 0x8000) * vy + (((w1 & 0xFFFF) ^ 0x8000) - 0x8000) * vz
-	var raw2 := (c[6] << 12) + ((((w1 >> 16) & 0xFFFF) ^ 0x8000) - 0x8000) * vx + (((w2 & 0xFFFF) ^ 0x8000) - 0x8000) * vy + ((((w2 >> 16) & 0xFFFF) ^ 0x8000) - 0x8000) * vz
-	var raw3 := (c[7] << 12) + (((w3 & 0xFFFF) ^ 0x8000) - 0x8000) * vx + ((((w3 >> 16) & 0xFFFF) ^ 0x8000) - 0x8000) * vy + (((c[4] & 0xFFFF) ^ 0x8000) - 0x8000) * vz
+	if w0 != key0 or w1 != key1 or w2 != key2 or w3 != key3 or c[4] != key4:
+		key0 = w0
+		key1 = w1
+		key2 = w2
+		key3 = w3
+		key4 = c[4]
+		m11 = s16(w0)
+		m12 = s16(w0 >> 16)
+		m13 = s16(w1)
+		m21 = s16(w1 >> 16)
+		m22 = s16(w2)
+		m23 = s16(w2 >> 16)
+		m31 = s16(w3)
+		m32 = s16(w3 >> 16)
+		m33 = s16(key4)
+	var raw1 := (c[5] << 12) + m11 * vx + m12 * vy + m13 * vz
+	var raw2 := (c[6] << 12) + m21 * vx + m22 * vy + m23 * vz
+	var raw3 := (c[7] << 12) + m31 * vx + m32 * vy + m33 * vz
 	if raw1 >= 0x80000000000:
 		_flag(30)
 	elif raw1 < -0x80000000000:
@@ -174,15 +147,57 @@ func _rtp(index: int, sf: int, lm: bool) -> void:
 	if test3 > 0x7FFF or test3 < -0x8000:
 		_flag(22)
 	d[11] = clampi(mac3, low, 0x7FFF)
-	_push_sz(test3)
-	var q := _divide(c[26] & 0xFFFF, d[19] & 0xFFFF)
+	d[16] = d[17]
+	d[17] = d[18]
+	d[18] = d[19]
+	var depth := test3
+	if test3 < 0 or test3 > 0xFFFF:
+		_flag(18)
+		depth = 0 if test3 < 0 else 0xFFFF
+	d[19] = depth
+	var h := c[26] & 0xFFFF
+	var q := 0x1FFFF
+	if h >= depth * 2:
+		_flag(17)
+	else:
+		var z := 0
+		var probe := depth
+		if probe < 0x100:
+			z = 8
+			probe <<= 8
+		if probe < 0x1000:
+			z += 4
+			probe <<= 4
+		if probe < 0x4000:
+			z += 2
+			probe <<= 2
+		if probe < 0x8000:
+			z += 1
+		var den := depth << z
+		var u := unr[(den - 0x7FC0) >> 7] + 0x101
+		den = (0x2000080 - den * u) >> 8
+		den = (0x0000080 + den * u) >> 8
+		q = (((h << z) * den) + 0x8000) >> 16
+		if q > 0x1FFFF:
+			q = 0x1FFFF
 	var sx := c[24] + d[9] * q
 	var sy := c[25] + d[10] * q
 	if sx >= 0x80000000 or sx < -0x80000000:
 		_flag(16 if sx > 0 else 15)
 	if sy >= 0x80000000 or sy < -0x80000000:
 		_flag(16 if sy > 0 else 15)
-	_push_sxy(sx >> 16, sy >> 16)
+	sx >>= 16
+	sy >>= 16
+	if sx < -0x400 or sx > 0x3FF:
+		_flag(14)
+		sx = -0x400 if sx < 0 else 0x3FF
+	if sy < -0x400 or sy > 0x3FF:
+		_flag(13)
+		sy = -0x400 if sy < 0 else 0x3FF
+	d[12] = d[13]
+	d[13] = d[14]
+	d[14] = (sx & 0xFFFF) | ((sy & 0xFFFF) << 16)
+	d[15] = d[14]
 	if depths != null:
 		depths[d[14]] = d[19]
 	var mac0 := q * (((c[27] & 0xFFFF) ^ 0x8000) - 0x8000) + c[28]
@@ -307,7 +322,11 @@ func _mvmva_special(sf: int, mx: int, vx: int, cv: int, lm: bool) -> void:
 
 func cmd(command: int) -> void:
 	if trace == null:
-		_execute(command)
+		if command & 0x3F == 0x01:
+			c[31] = 0
+			_rtp(0, (command >> 19) & 1, command & 0x400 != 0)
+		else:
+			_execute(command)
 		return
 	var before_d := d.duplicate()
 	var before_c := c.duplicate()
@@ -329,9 +348,13 @@ func _execute(command: int) -> void:
 		0x12:
 			_mvmva(sf, (command >> 17) & 3, (command >> 15) & 3, (command >> 13) & 3, lm)
 		0x06:
-			var sx := [s16(d[12]), s16(d[13]), s16(d[14])]
-			var sy := [s16(d[12] >> 16), s16(d[13] >> 16), s16(d[14] >> 16)]
-			var value: int = sx[0] * sy[1] + sx[1] * sy[2] + sx[2] * sy[0] - sx[0] * sy[2] - sx[1] * sy[0] - sx[2] * sy[1]
+			var a0 := d[12]
+			var a1 := d[13]
+			var a2 := d[14]
+			var y0 := a0 >> 16
+			var y1 := a1 >> 16
+			var y2 := a2 >> 16
+			var value: int = (((a0 & 0xFFFF) ^ 0x8000) - 0x8000) * (y1 - y2) + (((a1 & 0xFFFF) ^ 0x8000) - 0x8000) * (y2 - y0) + (((a2 & 0xFFFF) ^ 0x8000) - 0x8000) * (y0 - y1)
 			if value >= 0x80000000 or value < -0x80000000:
 				_flag(16 if value > 0 else 15)
 			d[24] = value
@@ -345,6 +368,15 @@ func _execute(command: int) -> void:
 			d[9] = _clamp_ir(1, a, lm)
 			d[10] = _clamp_ir(2, b, lm)
 			d[11] = _clamp_ir(3, e, lm)
+		0x10:
+			var cue := s16(d[8])
+			for i in 3:
+				var base := ((d[6] >> (8 * i)) & 0xFF) << 16
+				var toward := _clamp_ir(i + 1, _mac(i + 1, (c[21 + i] << 12) - base) >> (12 * sf), false)
+				d[25 + i] = _mac(i + 1, base + toward * cue) >> (12 * sf)
+			for i in 3:
+				d[9 + i] = _clamp_ir(i + 1, d[25 + i], lm)
+			_push_color()
 		0x28:
 			var shift2 := 12 * sf
 			for i in 3:
@@ -408,6 +440,8 @@ func _push_color() -> void:
 
 
 func mfc2(index: int) -> int:
+	if index > 11 and index < 15 or index > 19 and index < 29:
+		return d[index]
 	match index:
 		1, 3, 5, 8, 9, 10, 11:
 			return s16(d[index])
@@ -429,6 +463,9 @@ func _orgb() -> int:
 
 
 func mtc2(index: int, value: int) -> void:
+	if index < 15:
+		d[index] = value
+		return
 	match index:
 		15:
 			_push_raw_sxy(value)

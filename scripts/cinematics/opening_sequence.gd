@@ -47,6 +47,9 @@ var transition := 0
 var trig: Array = []
 const Playback := preload("res://scripts/cinematics/scene_playback.gd")
 const KEYFRAMES := 750
+const SHUTTER_MATERIAL := "clut_7c8a_page_001e"
+const SHUTTER_ROWS := 128
+const SHUTTER_OPEN := 129
 const META := ["native_depth_cue_mode", "native_yaw_previous", "native_yaw_current"]
 const STATE := ["phase", "step", "segment", "segment_tick", "phase_tick", "total_tick", "command_index", "area", "bank", "target_mode", "target_slot", "eye_mode", "focus", "relative_focus", "orbit", "eye", "focus_velocity", "orbit_velocity", "eye_velocity", "transition", "xa_volume", "xa_fade", "xa_pending", "xa_key", "xa_start"]
 var keyframes: Array = []
@@ -105,7 +108,7 @@ func _process(delta: float) -> void:
 	if not running or Playback.speed <= 0: return
 	if audio.playing:
 		var position := audio.get_playback_position() + AudioServer.get_time_since_last_mix()
-		accumulator += maxf(0.0, position - xa_clock) * 25.0; xa_clock = maxf(xa_clock, position)
+		accumulator += maxf(0.0, position - xa_clock) * 25.0 * Engine.time_scale; xa_clock = maxf(xa_clock, position)
 	else: accumulator += delta * 25.0 * float(Playback.speed)
 	var generation := xa_generation; var steps := 0
 	while accumulator >= 1.0 and running and (Playback.speed <= 1 or steps < Playback.MAX_STEPS):
@@ -159,7 +162,8 @@ func _callback() -> void:
 		if transition == 0: xa_fade = -8; transition = 1
 		elif transition == 1 and xa_volume == 0: _set_bank("ST0203"); _play_xa(key); transition = 2
 		elif transition == 2 and _xa_ready(): _advance()
-	elif key == "2:14" and segment_tick == 129:
+	if key == "2:14": _shutters()
+	if key == "2:14" and segment_tick == SHUTTER_OPEN:
 		for record: Dictionary in manifest.get("callbacks", {}).get(key, {}).get("ready_gate", {}).get("props_after_wipe", []): _spawn(record)
 	elif key == "2:14" and segment_tick == 300: _request_fade(18)
 	elif key == "2:14" and segment_tick > 300 and veil.is_idle() and veil.is_covered(): _advance()
@@ -291,7 +295,31 @@ func _set_area(index: int) -> void:
 	if not scenes.has("area%d" % index): return
 	var node: Node3D = (scenes["area%d" % index] as PackedScene).instantiate(); node.name = "StageMap"
 	node.set_meta("native_map_face_flags", bool(map_face_flags.get(index, false)))
-	world.add_child(node); preload("res://scripts/world/rendering/native_material.gd").apply(node)
+	world.add_child(node); preload("res://scripts/world/rendering/native_material.gd").apply(node); _shutters()
+## ST02T 0x800F0474 (step 2:14): each tick redraws the shutter picture one row lower, the rows above keep its first row; 0x800EFEA8 then opens the ten shutters.
+func _shutters() -> void:
+	var map: Node = world.get_node_or_null("StageMap")
+	if map == null or area != 2: return
+	var tick := segment_tick if phase == 2 and step == 14 else 0; var row := clampi(tick, 0, SHUTTER_ROWS - 1)
+	for shutter: MeshInstance3D in map.find_children("*_variant_1", "MeshInstance3D", true, false):
+		shutter.visible = tick >= SHUTTER_OPEN; (map.find_child(str(shutter.name).trim_suffix("_variant_1"), true, false) as MeshInstance3D).visible = tick < SHUTTER_OPEN
+	if int(map.get_meta("shutter_row", 0)) == row: return
+	if not map.has_meta("shutter_image"):
+		var texture: ImageTexture
+		for mesh: MeshInstance3D in map.find_children("placement_*", "MeshInstance3D", true, false):
+			for surface in mesh.mesh.get_surface_count():
+				var material := mesh.get_active_material(surface) as ShaderMaterial
+				if material == null or material.resource_name != SHUTTER_MATERIAL: continue
+				if texture == null:
+					var source: Image = (material.get_shader_parameter("albedo_texture") as Texture2D).get_image().duplicate()
+					if source.is_compressed(): source.decompress()
+					texture = ImageTexture.create_from_image(source); map.set_meta("shutter_image", source); map.set_meta("shutter_texture", texture)
+				material.set_shader_parameter("albedo_texture", texture)
+	if not map.has_meta("shutter_image"): return
+	map.set_meta("shutter_row", row)
+	var picture: Image = map.get_meta("shutter_image"); var shifted: Image = picture.duplicate()
+	for above in row: shifted.blit_rect(picture, Rect2i(0, 0, SHUTTER_ROWS, 1), Vector2i(0, above))
+	shifted.blit_rect(picture, Rect2i(0, 0, SHUTTER_ROWS, SHUTTER_ROWS - row), Vector2i(0, row)); (map.get_meta("shutter_texture") as ImageTexture).update(shifted)
 func _actors_tick() -> void:
 	for slot: int in actors:
 		var actor: Dictionary = actors[slot]; var animation: AnimationPlayer = actor["node"].find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -352,7 +380,7 @@ func _ship_tick(actor: Dictionary) -> void:
 	if step == 1 and segment_tick == 0: actor["forward"] = 64
 	if step == 2 and segment_tick == 0: node.position.x = 0.0; node.position.z = 1830.0 / 256.0; yaw = 0; actor["forward"] = 64
 	var source_z: int = int(node.position.z * 256.0)
-	if step in [0, 1] and ((source_z > 400 and ((total_tick * 2) & 1) == 0) or (source_z < -400 and ((total_tick * 2) & 3) == 0)): yaw = (yaw + 1) & 4095
+	if step in [0, 1] and ((source_z > 400 and (total_tick & 1) == 0) or (source_z < -400 and (total_tick & 3) == 0)): yaw = (yaw + 1) & 4095
 	actor["yaw"] = yaw; node.rotation.y = -float(yaw) * TAU / 4096.0
 	var velocity: int = -int(actor["forward"])
 	if velocity != 0 and not trig.is_empty(): node.position += _world(Vector3(float(int(trig[yaw][0]) * velocity) / 65536.0, 0.0, float(int(trig[yaw][1]) * velocity) / 65536.0))
@@ -407,7 +435,7 @@ func playback_back(count: int) -> int:
 	return stepped
 func playback_resync() -> void:
 	var stream: AudioStream = audio_streams.get(xa_key)
-	var position := float(total_tick - xa_start) / 25.0
+	var position := float(total_tick - xa_start) / (25.0 * Engine.time_scale)
 	if stream == null or stream.get_length() > 0.0 and position >= stream.get_length(): audio.stop(); return
 	audio.stream = stream; audio.volume_db = linear_to_db(maxf(float(xa_volume) / 127.0, 0.0001)); audio.play(position); xa_clock = position; accumulator = 0.0; xa_generation += 1; xa_pending = false
 func _keyframe() -> void:
@@ -420,7 +448,7 @@ func _keyframe() -> void:
 		rows[slot] = {"actor": actor, "pose": Playback.pose(actor["node"]), "clock": actor["clock"], "control": actor["control"], "yaw": actor["yaw"], "forward": actor["forward"], "fields": actor["fields"].duplicate(), "surfaces": surfaces}
 	var layers: Array = []
 	for layer: Dictionary in effects.actors: layers.append([layer, layer["age"], layer["phases"].duplicate(), layer["source"], layer["parameter"]])
-	var frame := {"tick": total_tick, "values": values, "actors": rows, "curves": [focus_curve.duplicate(), orbit_curve.duplicate(), eye_curve.duplicate()], "effects": layers, "overlay": [effects.overlay_key, effects.overlay_tick], "map": world.get_node_or_null("StageMap"), "camera": [Playback.pose(camera)] + META.map(func(key: String) -> Variant: return camera.get_meta(key) if camera.has_meta(key) else null), "covered": veil.is_covered(), "additive": veil.effect != null and bool(veil.effect.get_shader_parameter("additive"))}
+	var frame := {"tick": total_tick, "values": values, "actors": rows, "curves": [focus_curve.duplicate(), orbit_curve.duplicate(), eye_curve.duplicate()], "effects": layers, "overlay": [effects.overlay_key, effects.overlay_tick], "map": world.get_node_or_null("StageMap"), "camera": [Playback.pose(camera)] + META.map(func(key: String) -> Variant: return camera.get_meta(key) if camera.has_meta(key) else null), "covered": veil.is_covered(), "additive": veil.effect != null and veil.effect.get_shader_parameter("additive") == true}
 	if not keyframes.is_empty() and int(keyframes.back()["tick"]) == total_tick: keyframes.pop_back()
 	keyframes.append(frame)
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()
@@ -449,6 +477,7 @@ func _restore_keyframe(frame: Dictionary) -> void:
 	if current != map:
 		if current != null: world.remove_child(current); maps.append(current)
 		if map != null: maps.erase(map); world.add_child(map)
+	_shutters()
 	effects.set_area(area)
 	Playback.apply(camera, frame["camera"][0])
 	for index in 3:

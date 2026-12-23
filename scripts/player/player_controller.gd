@@ -11,6 +11,7 @@ signal died
 signal special_sound_requested(sound_id: int)
 signal hold_ended(holder: Node3D, escaped: bool)
 signal loop_sound_requested(sound_id: int, active: bool)
+signal loop_bend_requested(sound_id: int, bend: int)
 ## Logic runs at 25 Hz (SLES main loop: two vblanks at 50 Hz). Clips are keyed 30 per record tick, so they play at 25/30 to advance one record tick per logic tick; clip-time values (/ 30.0) stay in clip seconds.
 const TICK_HZ := 25.0
 const CLIP_RATE := 25.0 / 30.0
@@ -38,7 +39,7 @@ var camera_shake_clock := 0.0
 var health := 80
 var zenny := 0
 var inventory: Dictionary = {"items": {}, "key_items": {}, "special_weapons": {"0": 1}, "body_parts": {}, "buster_parts": {}}
-var equipment: Dictionary = {"body_parts": ["", "", ""], "buster_parts": ["", ""]}
+var equipment: Dictionary = {"body_parts": ["", "", ""], "buster_parts": ["", "", ""]}
 var shot_timer := 0.0
 var shot_pose := 0.0
 var animation_player: AnimationPlayer
@@ -86,6 +87,10 @@ var buster_key := ""
 var buster_levels := [0, 0, 0, 0]
 var buster_shots: Array[Node3D] = []
 var underwater := false
+var hazards: RefCounted = preload("res://scripts/player/player_hazards.gd").new()
+var sink_shift := 0.0
+var hazard_visual: Node3D
+var body_tint := Vector3.ONE
 var outfit_override := false
 var outfit_key := ""
 var native_clips: Dictionary = {}
@@ -101,6 +106,7 @@ var interaction_vertical_speed := 0.0
 var interaction_movement_ticks := 0
 var interaction_target_y := NAN
 var camera_shot := Vector3.INF
+var camera_shot_focus := Vector3.INF
 var scripted_walk: Dictionary = {}
 var special_actions: Dictionary = {}
 var equipped_special := 0
@@ -152,6 +158,7 @@ var roll_vertical := 0
 var roll_queued := 0
 # Skating (state 3, GAME 0x800C5E1C): substate -1 off, 0-8 as in the original; speed is the raw +0x3C (negative = forward).
 var skate_sub := -1
+var skate_trail_tick := 0
 var skate_hold := 0
 var skate_accumulator := 0.0
 var skate_speed := 0
@@ -324,6 +331,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	soft_ground_ticks = maxi(0, soft_ground_ticks - 1); ice_slip_ticks = maxi(0, ice_slip_ticks - 1)
 	if skate_sub >= 0 and (not scripted_walk.is_empty() or not interaction_role.is_empty() or input_blocker.is_valid() and input_blocker.call() or not ledge_phase.is_empty() or holder != null or not roll_phase.is_empty()): _end_skate()
+	if scripted_walk.is_empty() and not (input_blocker.is_valid() and input_blocker.call()): hazards.player = self; hazards.advance(delta); _show_hazards()
 	if not scripted_walk.is_empty(): _update_scripted_walk(delta); return
 	if not interaction_role.is_empty(): return
 	if input_blocker.is_valid() and input_blocker.call(): velocity = Vector3.ZERO; return
@@ -365,7 +373,7 @@ func _physics_process(delta: float) -> void:
 		if skate_sub >= 0:
 			ice_sliding = false; var heading := skate_yaw + skate_offset; var skate_rate := -float(skate_speed) * 25.0 / 4096.0
 			velocity.x = -sin(heading) * skate_rate; velocity.z = -cos(heading) * skate_rate
-		elif ice_slip_ticks > 0 and jump_phase == JumpPhase.GROUNDED and not free_flight:
+		elif (ice_slip_ticks > 0 or underwater) and jump_phase == JumpPhase.GROUNDED and not free_flight:
 			var wish := Vector2(direction.x, direction.z)
 			if not ice_sliding: ice_sliding = true; ice_speed = Vector2(velocity.x, velocity.z).length(); ice_direction = Vector2(velocity.x, velocity.z).normalized() if ice_speed > 0.001 else Vector2(-sin(player_model.rotation.y), -cos(player_model.rotation.y))
 			if wish.length_squared() > 0.001: ice_direction = wish.normalized()
@@ -388,6 +396,8 @@ func _physics_process(delta: float) -> void:
 	else: _update_jump(delta, grounded, direction)
 	if grounded and not free_flight and not no_clip and velocity.y <= 0.0 and hurt_phase.is_empty(): _step_over_seam(Vector3(velocity.x, 0.0, velocity.z) * delta)
 	if grounded and not free_flight and not no_clip and jump_phase == JumpPhase.GROUNDED and velocity.y <= 0.0: velocity.y = _slope_velocity()
+	var rate: Vector2 = Vector2.ONE if free_flight or no_clip or hazards.player == null else hazards.move_rate()
+	velocity = Vector3(velocity.x * rate.x, velocity.y * (rate.x if grounded and jump_phase == JumpPhase.GROUNDED else rate.y), velocity.z * rate.x)
 	var before_slide := global_transform; var intended := Vector3(velocity.x, 0.0, velocity.z) * delta
 	move_and_slide()
 	if not free_flight and not no_clip and _try_grab_ledge(before_slide.origin, intended): _update_camera(delta); return
@@ -397,6 +407,7 @@ func _physics_process(delta: float) -> void:
 		var drift := global_position - before_slide.origin; drift.y = 0.0
 		if drift.length() > intended.length() + 0.08 and not test_move(before_slide, intended):
 			global_position = Vector3(before_slide.origin.x + intended.x, global_position.y, before_slide.origin.z + intended.z); velocity.x = intended.x / delta if delta > 0.0 else 0.0; velocity.z = intended.z / delta if delta > 0.0 else 0.0
+	velocity.x /= rate.x; velocity.z /= rate.x
 	if not free_flight and not no_clip and is_on_floor(): _leave_actor_top()
 	if not free_flight and is_on_floor() and hurt_phase.is_empty() and jump_phase in [JumpPhase.RISING, JumpPhase.RELEASED, JumpPhase.FALLING]:
 		jump_velocity = 0
@@ -678,7 +689,7 @@ func _set_jump_phase(phase: JumpPhase) -> void:
 	jump_phase = phase
 	jump_ticks = 0
 func _launch_jump() -> void:
-	jump_velocity = -800 * 3 / 4 if soft_ground_ticks > 0 else -800
+	jump_velocity = hazards.jump_speed(-800 * 3 / 4 if soft_ground_ticks > 0 else -800) if hazards.player != null else -800
 	_set_jump_phase(JumpPhase.RISING)
 	jumped.emit()
 func _update_jump(delta: float, grounded: bool, direction: Vector3) -> void:
@@ -715,7 +726,23 @@ func _update_jump(delta: float, grounded: bool, direction: Vector3) -> void:
 				if jump_ticks == (3 if jump_moving else 1): var ring := preload("res://scripts/player/ground_effect.gd").new() as Node3D; get_parent().add_child(ring); ring.global_position = global_position
 				if jump_ticks >= 3 and _jump_clip_ended(): _set_jump_phase(JumpPhase.GROUNDED)
 	velocity.y = -float(jump_velocity) * TICK_HZ / 4096.0
-func _fall_step() -> int: return 48 if gravity_modifier == 0 else 16 * ((3 * (16 + gravity_modifier)) >> 4)
+func _fall_step() -> int:
+	var base := 1 if underwater else 3
+	var step := 16 * (base if gravity_modifier == 0 else (base * (16 + gravity_modifier)) >> 4)
+	return mini(step, maxi(0x140 - jump_velocity, 0)) if underwater else step
+func _show_hazards() -> void:
+	if hazard_visual == null: hazard_visual = preload("res://scripts/player/hazard_visual.gd").new(); hazard_visual.name = "HazardVisual"; add_child(hazard_visual); hazard_visual.configure(self, hazards); var bubbles := preload("res://scripts/player/water_bubbles.gd").new(); bubbles.name = "WaterBubbles"; add_child(bubbles); bubbles.configure(self)
+	while hazard_visual.ticks < hazards.ticks: hazard_visual.tick()
+func body_skeleton() -> Skeleton3D: return upper_modifier.get_parent() as Skeleton3D if upper_modifier != null else null
+func set_body_tint(tint: Vector3) -> void:
+	body_tint = tint
+	for node in player_model.find_children("*", "MeshInstance3D", true, false):
+		for surface in range((node as MeshInstance3D).get_surface_override_material_count()):
+			var material := (node as MeshInstance3D).get_surface_override_material(surface) as ShaderMaterial
+			if material != null and material.shader == preload("res://shaders/native_model.gdshader"): material.set_shader_parameter("body_tint", tint)
+func set_sink(shift: float) -> void:
+	if is_equal_approx(shift, sink_shift) or player_model == null: return
+	player_model.position.y -= shift - sink_shift; sink_shift = shift
 func _release_jump() -> void:
 	if -jump_velocity > 576: jump_velocity += 576
 	else:
@@ -752,6 +779,8 @@ func _toggle_lock_target() -> void:
 		facing.y = 0.0
 		rotation.y = atan2(-facing.x, -facing.z)
 
+## The third Buster part slot opens with key item 0x3D9 (SUBSCN 0x801DB8F4, 0x801DDCC4).
+func part_slots() -> int: return 3 if int(inventory["key_items"].get("985", 0)) > 0 else 2
 func worn(slot: String) -> int: return int(weapon_stats.data["outfit_override"][slot]) if outfit_override else weapon_stats.body_part(equipment["body_parts"], slot)
 func _sync_buster() -> void:
 	var key := str(outfit_override) + str(max_buster) + ",".join(equipment["buster_parts"])
@@ -798,7 +827,7 @@ func _fire() -> void:
 	var projectile := projectile_scene.instantiate() as Node3D
 	get_parent().add_child(projectile)
 	projectile.damage = buster_damage()
-	projectile.lifetime = float(int(weapon_stats.data["underwater_range"]) if underwater else weapon_stats.value(weapon_stats.BUSTER, weapon_stats.RANGE, buster_levels[weapon_stats.RANGE])) / TICK_HZ
+	projectile.lifetime = float(int(weapon_stats.data["underwater_range"]) if hazards.jammed() else weapon_stats.value(weapon_stats.BUSTER, weapon_stats.RANGE, buster_levels[weapon_stats.RANGE])) / TICK_HZ
 	projectile.attack_level = buster_levels[weapon_stats.ATTACK]
 	projectile.launch(muzzle, heading)
 	buster_shots.append(projectile)
@@ -1047,7 +1076,8 @@ func set_camera_shot(point: Vector3) -> void:
 	if not point.is_finite():
 		return
 	camera.global_position = point; camera_world_position = point; camera_world_origin = camera_pivot.global_position; camera_world_basis = camera_pivot.global_basis; camera_world_valid = true
-	if (camera_pivot.global_position - point).length_squared() > 0.000001 and absf((camera_pivot.global_position - point).normalized().y) < 0.999: camera.look_at(camera_pivot.global_position, Vector3.UP)
+	var focus := camera_shot_focus if camera_shot_focus.is_finite() else camera_pivot.global_position
+	if (focus - point).length_squared() > 0.000001 and absf((focus - point).normalized().y) < 0.999: camera.look_at(focus, Vector3.UP)
 	camera_distance = (camera_world_position - camera_pivot.global_position).dot(camera_pivot.global_basis.z)
 func refresh_room_camera(preserve_world: bool = false) -> void:
 	if not preserve_world: camera_world_valid = false; camera_distance = -1.0
@@ -1129,10 +1159,10 @@ func _apply_native_materials() -> void:
 			if source == null: continue
 			var material := ShaderMaterial.new()
 			material.shader = preload("res://shaders/native_model.gdshader")
-			material.set_shader_parameter("albedo_texture", source.albedo_texture)
+			material.set_shader_parameter("albedo_texture", source.albedo_texture); material.set_shader_parameter("body_tint", body_tint)
 			mesh.set_surface_override_material(surface, material)
 func reset_at(point: Vector3) -> void:
-	cancel_scripted_walk(); _set_ledge_shift(0.0)
+	cancel_scripted_walk(); _set_ledge_shift(0.0); set_sink(0.0); hazards.clear()
 	if holder != null: end_hold(false)
 	_end_roll()
 	ledge_phase = ""; ledge_ticks = 0; ledge_accumulator = 0.0
@@ -1174,6 +1204,7 @@ func reset_at(point: Vector3) -> void:
 	_play_animation("idle")
 func take_hit(amount: int = 16, flags: int = 0, incoming: Vector3 = Vector3.ZERO) -> void:
 	if invulnerable or hurt_immunity > 0 or hurt_phase not in ["", "weak"] or not roll_phase.is_empty() or health < 0: return
+	hazards.player = self; hazards.hit(flags)
 	var multiplier := 4 - (worn("armor") >> 1)
 	amount = maxi((amount * multiplier) >> 2, 1)
 	hurt_damage += amount
@@ -1236,6 +1267,9 @@ func _update_hurt(delta: float) -> void:
 				if hurt_damage < 0: hurt_damage = 0; hurt_hits = 0
 		return
 	hurt_ticks += delta * TICK_HZ
+	# On ice (+0xBD, GAME 0x800CD93C) the landing and a defeated player's slide lose only 0x10 per tick.
+	var on_ice := ice_slip_ticks > 0
+	if on_ice and hurt_phase in ["land", "recover"]: hurt_push = hurt_push.move_toward(Vector3.ZERO, 16.0 * TICK_HZ * TICK_HZ / 4096.0 * delta)
 	var info: Dictionary = native_clips.get(hurt_clip, {})
 	var length := int(info.get("durationTicks", 0))
 	var back := hurt_clip in ["clip_038", "clip_039", "clip_040", "clip_041"]
@@ -1256,6 +1290,7 @@ func _update_hurt(delta: float) -> void:
 		hurt_ticks = 0.0
 		_play_hurt_clip()
 		special_sound_requested.emit(0x98 if hurt_hard else 0x99)
+		var ring := preload("res://scripts/player/ground_effect.gd").new() as Node3D; ring.large = true; get_parent().add_child(ring); var middle := _joint_position(8); ring.global_position = Vector3(middle.x, global_position.y, middle.z)
 		if hurt_hard and worn("helmet") == 0: _lose_health(int(weapon_stats.data["body_parts"]["helmetless_landing_damage"]))
 	elif hurt_phase == "launch":
 		# Substate 1 runs the launch again, restarting the throw clip at pose 6 (0x800CE4F8 passes 6 when the substate is not 0).
@@ -1271,10 +1306,12 @@ func _update_hurt(delta: float) -> void:
 		hurt_ticks = 0.0
 		if health >= 0 or hurt_hard: _play_hurt_clip()
 	elif hurt_phase == "recover":
-		# Substate 4 (0x800C8D90): the slide slows by 0x40 per tick and the state ends when it stops.
-		hurt_push = hurt_push.move_toward(Vector3.ZERO, 64.0 * TICK_HZ * TICK_HZ / 4096.0 * delta)
-		if hurt_push.is_zero_approx():
-			hurt_push = Vector3.ZERO
+		# Substate 4 (0x800C8D90): the slide slows by 0x40 per tick and the state ends when it stops; on ice a living player leaves it at once and keeps the speed (0x800C8DF0).
+		if not on_ice: hurt_push = hurt_push.move_toward(Vector3.ZERO, 64.0 * TICK_HZ * TICK_HZ / 4096.0 * delta)
+		## Off ice the slide throws the brake sparks (0x800C8FE8).
+		if not hurt_push.is_zero_approx() and not on_ice and int(hurt_ticks) != int(hurt_ticks - delta * TICK_HZ) and int(hurt_ticks) & 1 == 0: _foot_spark(11 if int(hurt_ticks) & 3 == 0 else 14)
+		if hurt_push.is_zero_approx() or on_ice and health >= 0:
+			hurt_push = Vector3.ZERO; ice_sliding = false
 			if health < 0:
 				hurt_phase = "dead"
 				died.emit()
@@ -1358,6 +1395,9 @@ func _update_roll(delta: float) -> void:
 	velocity = side * float(speed) * 25.0 / 4096.0
 	velocity.y = -float(roll_vertical) * 25.0 / 4096.0 if roll_phase in ["leap", "fall"] else _slope_velocity()
 	move_and_slide()
+func add_health(amount: int) -> void:
+	health = clampi(health + amount, 0, max_health)
+	health_changed.emit(health, max_health)
 func refill_health() -> void:
 	health = max_health
 	health_changed.emit(health, max_health)
@@ -1403,6 +1443,19 @@ func _skate_move() -> int:
 	var code := _skate_steer(rate)
 	skate_offset = float(-lean if code == 1 else lean if code == 2 else 0) * TAU / 4096.0
 	return code
+## Hydrojets: bubbles from both feet every second tick; on land the brake throws a spark from each foot in turn (GAME 0x800C6144, 0x800C6210).
+func _skate_trail(braking: bool) -> void:
+	skate_trail_tick = skate_trail_tick + 1 & 3; var skeleton := body_skeleton()
+	if skeleton == null or skate_trail_tick & 1: return
+	if underwater:
+		if has_node("WaterBubbles") and (not braking or skate_speed < -0x140): get_node("WaterBubbles").jet(skeleton, skate_yaw)
+	elif braking: _foot_spark(11 if skate_trail_tick == 0 else 14)
+func _joint_position(joint: int) -> Vector3:
+	var skeleton := body_skeleton()
+	return global_position if skeleton == null else skeleton.global_transform * skeleton.get_bone_global_pose(joint).origin
+func _foot_spark(joint: int) -> void:
+	if not weapon_stats.data.has("skate_spark"): return
+	var spark: Dictionary = weapon_stats.data["skate_spark"]; var effect := Node3D.new(); effect.set_script(preload("res://scripts/world/combat/native_effect.gd")); get_parent().add_child(effect); effect.global_position = _joint_position(joint); effect.play(spark["variants"][0], 1.0, spark["pages"])
 func _skate_tick() -> void:
 	var walk := Input.is_action_pressed("slow_walk")
 	if skate_sub < 2 and not walk: _end_skate(); return
@@ -1429,9 +1482,10 @@ func _skate_tick() -> void:
 				elif code == 1: _skate_play(0x3A); skate_sub = 5
 				elif _skate_done(): _skate_play(0x34)
 			if entry != 4: special_sound_requested.emit(0x9E)
+			loop_bend_requested.emit(0x9D, (-skate_speed - 0x280) >> 4); _skate_trail(false)
 		7: _skate_play(0x32); _skate_steer(0x20); loop_sound_requested.emit(0x9D, false); special_sound_requested.emit(0x9F); skate_sub = 8
 		8:
-			skate_speed = mini(skate_speed + (8 if ice_slip_ticks > 0 else 0x28), 0); _skate_steer(0x20)
+			skate_speed = mini(skate_speed + (8 if ice_slip_ticks > 0 else 0x28), 0); _skate_steer(0x20); _skate_trail(true)
 			if _skate_done(): _end_skate(); return
 	skate_clip_ticks += 1
 func _update_skate(delta: float) -> void:

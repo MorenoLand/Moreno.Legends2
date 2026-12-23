@@ -1,5 +1,6 @@
 extends Control
 signal advance_requested
+signal name_completed
 signal native_page_started(stage: String, message_index: int, page_index: int)
 signal native_choice_cursor_changed(stage: String, message_index: int, choice_index: int, source_position: Vector2)
 signal choice_completed(choice_index: int)
@@ -8,6 +9,7 @@ signal message_finished(stage: String, index: int)
 signal typing_sound_requested(sound_id: int)
 signal menu_sound_requested(name: String)
 const FRAME = preload("res://scripts/ui/common/native_menu_frame.gd")
+const EVENT_SCRIPT = preload("res://scripts/world/core/event_script.gd")
 var layout: Dictionary = {}
 var font: Font
 # Text colours (FB 0A n / FB 0B, SLES0x8004C64C): exporter markers U+E0F0+n set colour n, U+E0FF restores; one native-palette font per colour.
@@ -18,6 +20,10 @@ var native_page_speeds: Array[int] = []
 var native_page_wait_updates: Array[int] = []
 var native_page_choices: Array[Dictionary] = []
 var page_index := 0
+# The ranking name being entered (FB 4A): letter indices, the cursor (-1 when not entering), and the finished entry: ranking index, then three glyph codes.
+var name_letters := [0, 0, 0]
+var name_cursor := -1
+var entered_name: Array = []
 var active := false
 var active_stage := ""
 var active_index := -1
@@ -44,8 +50,10 @@ var arrow_texture: Texture2D
 var glyph_delay := 0
 var pending_typing_sound := false
 var page_ready := false
+var page_waits_for_voice := false
 var advance_blocker: Callable
 var preparation_blocker: Callable
+var voice_playing: Callable
 var heading_panel: Dictionary = {}
 var choice_sounds := false
 func _ready() -> void:
@@ -113,6 +121,8 @@ func present_message(stage: String, entry: Dictionary) -> Dictionary:
 	var last_native_page := -1
 	for index in range(pages.size()):
 		page_index = index; var native_index := native_page_sources[index]; current_native_speed = native_page_speeds[index]; current_native_choice = native_page_choices[index]; current_choice_index = int(current_native_choice.get("selected_index", -1)); current_layout_origin = native_page_layouts[index]["origin"]; current_frame = native_page_layouts[index]["frame"]; current_layout_flags = int(native_page_layouts[index]["flags"]); current_arrow = bool(native_page_layouts[index]["arrow"]); visible_glyphs = 0; native_tick_accumulator = 0.0; native_tick_index = 0; glyph_delay = 0; pending_typing_sound = false; text_complete = false
+		# FB 1B (SLES 0x8004D1C0): the message does not go on before the voice line has ended.
+		var voice_commands: Array = entry.get("native_page_commands", []); page_waits_for_voice = native_index < voice_commands.size() and voice_commands[native_index].any(func(command: Dictionary) -> bool: return int(command["opcode"]) == 0x1B)
 		if native_index != last_native_page: native_page_started.emit(active_stage, active_index, native_index); last_native_page = native_index
 		while preparation_blocker.is_valid() and preparation_blocker.call(): await get_tree().process_frame
 		page_ready = true
@@ -120,8 +130,17 @@ func present_message(stage: String, entry: Dictionary) -> Dictionary:
 		if not current_native_choice.is_empty():
 			await choice_completed
 			if bool(entry.get("continue_window", false)): return {"choice_index": current_choice_index}
-		elif native_page_wait_updates[index] > 0: await _wait_native_updates(native_page_wait_updates[index])
-		else: await advance_requested
+		elif native_page_wait_updates[index] > 0:
+			# The page's delay only starts once its text is drawn and the voice line has ended.
+			if page_waits_for_voice:
+				while not text_complete or voice_playing.is_valid() and voice_playing.call(): await get_tree().process_frame
+			await _wait_native_updates(native_page_wait_updates[index])
+		else:
+			var name_commands: Array = entry.get("native_page_commands", [])
+			var name_entries: Array = name_commands[native_index].filter(func(command: Dictionary) -> bool: return int(command["opcode"]) == 0x4A) if native_index < name_commands.size() else []
+			if not name_entries.is_empty():
+				name_letters = [0, 0, 0]; name_cursor = 0; await name_completed; name_cursor = -1; entered_name = [int(name_entries[0]["arguments"][0])] + name_letters.map(func(letter: int) -> int: return EVENT_SCRIPT.NAME_CODES[letter])
+			await advance_requested
 	if not entry.get("native_tail_commands", []).is_empty(): native_page_started.emit(active_stage, active_index, native_pages.size() if native_pages is Array else 1)
 	for command: Dictionary in entry.get("native_tail_commands", []):
 		if int(command.get("opcode", -1)) == 0x08:
@@ -150,12 +169,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			var cancelled := current_choice_index >= count or choice_sounds and current_choice_index >= 0 and bool(current_native_choice["rows"][current_choice_index].get("cancel", false))
 			menu_sound_requested.emit("menu_cancel" if cancelled else "menu_confirm")
 		choice_completed.emit(current_choice_index); return
+	if name_cursor >= 0 and text_complete:
+		var step := int(event.is_action_pressed("ui_down", true)) - int(event.is_action_pressed("ui_up", true)); var accept: bool = event.is_action_pressed("interact") or event.is_action_pressed("ui_accept")
+		if step != 0: name_letters[name_cursor] = posmod(name_letters[name_cursor] + step, EVENT_SCRIPT.NAME_CODES.size())
+		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_cancel"): name_cursor = maxi(name_cursor - 1, 0)
+		elif accept and name_cursor == 2: name_completed.emit()
+		elif accept or event.is_action_pressed("ui_right"): name_cursor = mini(name_cursor + 1, 2)
+		else: return
+		get_viewport().set_input_as_handled(); queue_redraw(); return
 	if not (event.is_action_pressed("interact") or event.is_action_pressed("ui_accept")): return
 	get_viewport().set_input_as_handled()
 	if preparation_blocker.is_valid() and preparation_blocker.call(): return
 	if not text_complete: pending_typing_sound = not "\n".join(pages[page_index]).substr(visible_glyphs).strip_edges().is_empty(); visible_glyphs = _page_glyph_count(pages[page_index]); text_complete = true; queue_redraw(); return
 	if not current_native_choice.is_empty(): choice_completed.emit(current_choice_index); return
-	if advance_blocker.is_valid() and advance_blocker.call(): return
+	if advance_blocker.is_valid() and advance_blocker.call() or page_waits_for_voice and voice_playing.is_valid() and voice_playing.call(): return
 	advance_requested.emit()
 func _process(delta: float) -> void:
 	if is_instance_valid(choice_pointer) and not (active and text_complete and FRAME.content_visible(self) and not current_native_choice.is_empty() and current_choice_index >= 0 and current_choice_index < int(current_native_choice.get("rows", []).size())): choice_pointer.hide()
@@ -266,15 +293,21 @@ func _plain_text(text: String) -> String:
 	var plain := ""
 	for character in text:
 		var code := character.unicode_at(0)
-		if code < 0xE0F0 or code > 0xE0FF: plain += character
+		if (code < 0xE0F0 or code > 0xE0FF) and character != EVENT_SCRIPT.CELL and character != EVENT_SCRIPT.PEN and absi(code - EVENT_SCRIPT.PEN_ZERO) > 128: plain += character
 	return plain
 func _draw_native_text(origin: Vector2, text: String, width: float) -> void:
-	var colour := 0; var previous := 0; var segment := ""; var x := origin.x
+	var colour := 0; var previous := 0; var segment := ""; var x := origin.x; var cell := false; var pen := false
 	for character in text + String.chr(0xE0FF):
 		var code := character.unicode_at(0)
-		if code < 0xE0F0 or code > 0xE0FF: segment += character; continue
+		if pen: x += float(code - EVENT_SCRIPT.PEN_ZERO); pen = false; continue
+		if cell:
+			var letter := code - EVENT_SCRIPT.NAME_LETTER; var glyph: String = EVENT_SCRIPT.NAME_GLYPHS.substr(name_letters[letter], 1) if letter >= 0 and letter < 3 else character
+			draw_string(font, Vector2(x + floorf((12.0 - font.get_string_size(glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x) * 0.5), origin.y), glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.5, 0.5, 0.5) if name_cursor >= 0 and letter >= 0 and letter < 3 and letter != name_cursor else Color.WHITE); x += 12.0; cell = false; continue
+		if (code < 0xE0F0 or code > 0xE0FF) and character != EVENT_SCRIPT.CELL and character != EVENT_SCRIPT.PEN: segment += character; continue
 		if not segment.is_empty():
 			var segment_font: Font = colour_fonts[colour] if colour < colour_fonts.size() and colour_fonts[colour] != null else font
 			draw_string(segment_font, Vector2(x, origin.y), segment, HORIZONTAL_ALIGNMENT_LEFT, maxf(width - (x - origin.x), 1.0), 12, Color.WHITE); x += segment_font.get_string_size(segment, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x; segment = ""
-		if code == 0xE0FF: colour = previous
+		if character == EVENT_SCRIPT.CELL: cell = true
+		elif character == EVENT_SCRIPT.PEN: pen = true
+		elif code == 0xE0FF: colour = previous
 		else: previous = colour; colour = code - 0xE0F0

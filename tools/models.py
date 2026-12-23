@@ -569,6 +569,12 @@ def pbd_position(value, scale):
 def pbd_rotation(value):
 	return decode_rotation(value)
 
+def actor_body_boxes(payload, mesh):
+	"""The model's collision list (mesh header +0x1C, copied to actor+0xB8 by SLES 0x8003E148) that pushes the player: the player-blocking box records as raw [x0, x1, y0, y1, z0, z1]."""
+	at = read_u32(payload, mesh + 0x1C); count = read_u32(payload, at) if 0 < at <= len(payload) - 4 else 0
+	records = [struct.unpack_from("<6h2H", payload, at + 4 + index * 16) for index in range(count)] if count <= 16 and at + 4 + count * 16 <= len(payload) else []
+	return [[*record[:2], *record[4:6], *record[2:4]] for record in records if record[6] <= 3 and record[7] & 1]
+
 def export_actor_model(payload, model_index, texture_path, output_path, source_name="ST0F00.BIN", preserve_default_hidden=False):
 	model_name = f"{Path(source_name).stem}_model_{model_index:02d}"
 	count = read_u32(payload, 0)
@@ -649,7 +655,7 @@ def export_actor_model(payload, model_index, texture_path, output_path, source_n
 	control_map = {str(animation["slot"]): animation["name"] for animation in animation_meta}; document = {"asset": {"version": "2.0", "generator": "Native PBD source exporter"}, "scene": 0, "scenes": [{"nodes": root_nodes}], "nodes": nodes, "meshes": [{"name": model_name, "primitives": primitives}], "skins": [{"name": "source_skeleton", "joints": list(range(bone_count)), "skeleton": 0, "inverseBindMatrices": ibm}], "materials": materials, "textures": [{"sampler": 0, "source": index} for index in range(len(images))], "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}], "images": images, "animations": animations, "extras": {"source_archive": source_name, "source_model_index": model_index, "source_flags": flags, "source_mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "source_materials": source_materials, "semantic_role": "unverified source actor candidate", "control_selector": "actor+0xA0 indexes actor+0xAC control table (SLES 0x8003F4E8); slot N is control_NN", "control_map": control_map, "vertex_color_source": "Packed actor vertices contain no per-vertex color stream", "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}}
 	color_source = {"native_vertex_colors": bool(color_offsets), "vertex_color_offsets": color_offsets, "vertex_color_source": "PBD mesh+20/+24/+28 RGB4 streams; SLES3E190..3E1C0/24770..247D8/250A4..250EC; RGB normalized255, native shader color_scale255; flat-flag faces retain neutral128 modulation" if color_offsets else "PBD mesh header does not enable a native RGB4 stream", "native_seam_bindings": seam_bindings, "native_seam_source": "SLES248A0 enables hierarchy40;24EE4..24F44 RGB4 byte3:80|key caches projected vertex,C0|key copies it; export recipient position/joint uses original donor, opacity remains1"}; document["extras"].update(color_source)
 	output_path.parent.mkdir(parents=True, exist_ok=True); builder.save(output_path, document)
-	return {"file": str(output_path.resolve().relative_to(ROOT)).replace("\\", "/"), "model_index": model_index, "flags": flags, "mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "source_materials": source_materials, "bone_count": bone_count, "lod_counts": [n_high, n_medium, n_low], "face_count": face_count, "control_map": control_map, "animations": animation_meta, **color_source}
+	return {"file": str(output_path.resolve().relative_to(ROOT)).replace("\\", "/"), "model_index": model_index, "flags": flags, "mesh_offset": mesh, "native_body_boxes": actor_body_boxes(payload, mesh), "texture_tpage": tpage, "texture_clut": clut, "source_materials": source_materials, "bone_count": bone_count, "lod_counts": [n_high, n_medium, n_low], "face_count": face_count, "control_map": control_map, "animations": animation_meta, **color_source}
 
 def transition_metadata(texture):
 	base = 0x800E7000; pointer_offset = 0x1A524; pointers = struct.unpack_from("<4I", texture, pointer_offset); configs = []
@@ -848,7 +854,7 @@ def export_static_actor(payload, model_index, texture_path, output_path, source_
 	model_name = f"{Path(source_name).stem}_model_{model_index:02d}"
 	document = {"asset": {"version": "2.0", "generator": "Native static actor exporter"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": model_name, "mesh": 0}], "meshes": [{"name": model_name, "primitives": primitives}], "materials": materials, "textures": [{"sampler": 0, "source": 0}], "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}], "images": [{"bufferView": image_view, "mimeType": "image/png"}], "extras": {"source_archive": source_name, "source_model_index": model_index, "source_flags": flags, "source_mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "bone_count": 0, "control_count": 0, "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}}
 	output_path.parent.mkdir(parents=True, exist_ok=True); builder.save(output_path, document)
-	return {"file": output_path.resolve().relative_to(ROOT).as_posix(), "source_model_index": model_index, "source_flags": flags, "mesh_offset": mesh, "texture_tpage": tpage, "texture_clut": clut, "bone_count": 0, "control_count": 0, "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}
+	return {"file": output_path.resolve().relative_to(ROOT).as_posix(), "source_model_index": model_index, "source_flags": flags, "mesh_offset": mesh, "native_body_boxes": actor_body_boxes(payload, mesh), "texture_tpage": tpage, "texture_clut": clut, "bone_count": 0, "control_count": 0, "face_count": face_count, "lod_counts": [n_high, n_medium, n_low]}
 
 def parse_actor_instances(texture, model_count):
 	base = 0x800E7000; pointers = struct.unpack_from("<13I", texture, AREA_OBJECT_POINTER_OFFSET); boundaries = [0x30 + pointer - base for pointer in pointers] + [AREA_OBJECT_POINTER_OFFSET]; resource_map = list(texture[ACTOR_RESOURCE_MAP_OFFSET:ACTOR_RESOURCE_MAP_OFFSET + 24]); records = []
@@ -1000,6 +1006,11 @@ def export_st08_scripted_actors(dat_dir, output_dir):
 				profile_pointer, profile_constructor = hitbox_sources[instance["source_record_ram"]]; instance["native_hitbox"] = {"bounds_raw": list(struct.unpack_from("<6h", overlay, 0x30 + profile_pointer - 0x800E7000)), "source_pointer_ram": hex(profile_pointer), "source_field": "actor+0x58", "source_constructor": hex(profile_constructor), "source_consumer": "GAME.BIN0x800B13B4->0x800B13FC and 0x800B3564->0x800B36E8", "anchor": "actor+0x10", "bounds_layout": "signed16 x/y/z min/max pairs in 1/256 stage units"}
 			if raw[4] == 0x30: instance["native_broadphase"] = {"field": "actor+0x58", "source_ram": hex(hitbox_pointer), "bounds_raw": hitbox_bounds, "source_setter": "ST08T.BIN 0x800ED2A8..0x800ED2B8", "source_consumer": "GAME.BIN 0x800B13E0..0x800B13E8 -> 0x800B13FC", "purpose": "actor/map collision broadphase"}
 			if instance["source_record_ram"] == "0x800f5284": instance["native_pose_resolver"] = {"source": "ST08T0x800EEABC reads native player12/1A before writing NPC12/1A/2A", "player_pose_key": "native_player_pose_raw", "cases": [{"player_xz": [0, 2560], "actor_xz": [0, 2432], "yaw_raw": 2048, "result": 1}, {"player_xz": [2080, 1536], "actor_xz": [2224, 1536], "yaw_raw": 1024, "result": 2}, {"player_xz": [-1408, 16], "actor_xz": [-1280, 16], "yaw_raw": 1024, "result": 3}, {"player_xz": [1536, -2736], "actor_xz": [1536, -2560], "yaw_raw": 0, "result": 4}], "default": {"actor_xz": [144, -112], "yaw_raw": 1744, "result": 5}}
+			if instance["source_record_ram"] == "0x800f5284":
+				# ST08T0x800EE9C4..0x800EEA8C: resolver result -> message opened on arrival; 5E1 set: 1 -> 0x11, 4 -> 0x10 once while flag 5D0 is set; 5E1 and 5C1 clear: 4 -> 0x0F.
+				arrivals = {"controller10_flag5e1_set": {1: (0x11, -1), 4: (0x10, 0x5D0)}, "controller10_flags_clear": {4: (0x0F, -1)}}.get(spawn_set["id"], {})
+				for case in instance["native_pose_resolver"]["cases"]:
+					if case["result"] in arrivals: case["arrival_message_index"], case["arrival_event_flag"] = arrivals[case["result"]]
 			instances.append(instance)
 	world.bind_scripted_interactions(stage, instances, overlay)
 	if stage == "ST08":
@@ -1667,7 +1678,7 @@ def export_extinguisher(output_dir=None):
 		"splash": {"spawn": "SLES 0x8003E918 pool, class 0 (GAME 0x800D7FD8)", "subtype": ref(splash_subtype, 0x8010A7FC), "jitter": "pos += ((rand & 63) - 32) * (i + 1) >> 3 per axis (R0E 0x8010A82C)", "size": "12 + 6i, plus each frame's sizeAdd", "texture": "hose_splash.png", "textureSource": {"archive": "COMMON/GAME.BIN section 0x34800", "tpage": hex(splash_tpage), "clut": hex(splash_clut), "row": hex(splash_row), "frameTable": hex(frame_table), "flags": splash_flags}, "blend": "additive (tpage 0x2F)", "frames": splash_frames, "lifetimeTicks": sum(frame["durationTicks"] for frame in splash_frames), "sound": ref(splash_sound, splash_row + 6, "GAME", file=f"res://assets/audio/ST0F/fx_{splash_sound:03x}.ogg", positional=True)},
 		"droplets": {"actors": ref(R.imm(0x8010A1DC, (10,)), 0x8010A1DC), "slotsPerActor": ref(R.imm(0x8010AD2C, (10,)), 0x8010AD2C), "lifetimeTicks": ref(R.imm(0x8010B1E4), 0x8010B1E4), "spawn": "bone 4 cache; yaw = player yaw + ((rand >> 16) & 0x1FF) - 0x100", "velocityRaw": ref([0, R.imm(0x8010AFDC), R.imm(0x8010AFE8)], 0x8010AFDC, note="rotated by SLES 0x800421E0, applied along droplet yaw by SLES 0x80041894; raw/16 units per tick assumed"), "inheritPlayerMotion": "half the player's planar displacement, rotated into droplet yaw", "verticalJitter": "((rand >> 8) & 0xFF) - 0x80 + |yawJitter| / 2", "gravityRaw": ref(R.imm(0x8010AE24), 0x8010AE24), "render": "GP0 0x52 shaded line from old to new position, E1 0x220 (additive)", "rgbStart": ref(rgb(R.pair(0x8010AEC8, 0x8010AECC)), 0x8010AEC8, step=[1, 1, 2]), "rgbEnd": ref(rgb(R.pair(0x8010AED4, 0x8010AEF4)), 0x8010AED4, step=[3, 6, 6]), "colourFormula": "base + step * remaining life", "runsWhile": "player+0xC8 set; then live slots drain"},
 		"underwater": {"condition": "player+0xBE != 0 (meaning unverified)", "state": "R0E 0x8010A488", "effect": "class 0x48 subtype 0 via SLES 0x8003E800, one per tick; visual unverified", "speed": ref(R.imm(0x8010A5A4), 0x8010A5A4), "life": "0x14 + (rand & 7)", "field0C": ref(R.imm(0x8010A574), 0x8010A574), "field0E": ref(R.imm(0x8010A5D0), 0x8010A5D0)},
-		"sounds": {"start": ref(R.imm(0x8010A230), 0x8010A230, file="res://assets/audio/ST0F/fx_10d.ogg", positional=False), "loopIntervalTicks": ref(R.imm(0x8010A164), 0x8010A164), "loopReplay": ref(R.imm(0x8010A368), 0x8010A368), "stop": ref(R.imm(0x8010A390), 0x8010A390, file="res://assets/audio/ST0F/fx_10e.ogg", positional=False), "splash": ref(splash_sound, splash_row + 6, "GAME", file=f"res://assets/audio/ST0F/fx_{splash_sound:03x}.ogg"), "bank": "PL00R0E.BIN section 0x4000 (logical bank 0x0F), exported by tools/audio.py"},
+		"sounds": {"start": ref(R.imm(0x8010A230), 0x8010A230, positional=False), "loopIntervalTicks": ref(R.imm(0x8010A164), 0x8010A164), "loopReplay": ref(R.imm(0x8010A368), 0x8010A368), "stop": ref(R.imm(0x8010A390), 0x8010A390, positional=False), "splash": ref(splash_sound, splash_row + 6, "GAME"), "bank": "PL00R0E.BIN section 0x4000 (logical bank 0x0F), exported by tools/audio.py"},
 		"hud": hud}
 	write_output(output_dir / "weapon_0f.json", json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 	return {"model": model, "clips": len(clips), "segments": len(segments), "splashFrames": len(splash_frames)}
@@ -1722,14 +1733,16 @@ def export_weapon_stats(output=None):
 	G = Image((ROOT / "build/disc-assets/COMMON/GAME.BIN").read_bytes(), GAME_BASE, 0x30, "GAME"); table, firing, gauge = 0x800DCCC0, 0x800DC978, 0x800DCA08
 	if [G.word(a) for a in (0x800CF3B8, 0x800CF3BC, 0x800CF40C, 0x800CF440, 0x800CF474)] != [0x3C02800E, 0x2442CCC0, 0x3C02800E, 0x3C02800E, 0x3C02800E] or G.word(0x800CF3D0) != 0x808201F4 or G.word(0x800CF434) >> 16 != 0x8442 or G.word(0x800CF434) & 0xFFFF != 2 or G.word(0x800CF468) & 0xFFFF != 4 or G.word(0x800CF49C) & 0xFFFF != 6 or G.word(0x800CF3E0) >> 16 != 0x9442: raise ValueError("Weapon stat accessors differ")
 	if G.word(0x800B0A78) != 0xA0430204 or G.word(0x800B0A88) != 0xA0430207 or G.imm(0x800CB69C) != 4 or G.imm(0x800CB6DC) != 0x10 or G.imm(0x800C8E68) != -8 or G.word(0x800CB6A4) != 0x00021643: raise ValueError("Armor and helmet constants differ")
+	output = Path(output) if output else ROOT / "assets/player/weapon_stats.json"
+	spark = capture_effect(None, 0x800D9128, 0x800D91A0, ((6, 0xE, 1),), range(1, 2), 0x18, maximum=64)
 	pointers = [G.word(table + 4 * index) for index in range(18)]; weapons = {}
 	for index in range(1, 18):
 		pointer = pointers[index]; following = pointers[index + 1] if index < 17 else 0; count = (following - pointer) // 8 if following > pointer else 4
 		weapons[str(index)] = {"levels": [[G.half(pointer + 8 * level + 2 * stat) for stat in range(4)] for level in range(count)], "firing": [G.byte(firing + 8 * index + offset) for offset in range(8)], "gauge": list(struct.unpack_from("<3H", G.data, G.offset(gauge + 8 * index))) if index >= 3 else None}
 	result = {"source": "GAME 0x800CF3B8/0x800CF40C/0x800CF440/0x800CF474(player, weapon): level byte player+0x1F4+8*weapon+stat indexes the 8-byte records at table[weapon] (table 0x800DCCC0): s16 attack, energy, range, rapid; weapon 2 is the Buster (8 levels, level = Buster part sum, SUBSCN 0x801DE3B4), 0x18C selects the special weapon, 0x18D the Buster/kick weapon; shot spawn GAME 0x800D04FC..0x800D0850: range stat = shot lifetime in ticks, attack stat = damage and sprite level, energy stat = maximum shots in flight (player+0x19C counts them, GAME 0x800CDC3C/0x800D0B40), rapid stat added to the firing record fire pose (record[1]) by GAME 0x800CE8EC/0x800CF0C4",
-		"attack_halved_when_save_byte16": 4, "outfit_override": {"source": "GAME 0x800B09D0 saves the outfit and Buster stats to 0x800E0B98, then 0x800B0A4C writes these values; 0x800B0A8C restores them. Called by ST0B/ST1B/ST1B01 when event flag 0x246 is set (and sets 0x24B), restored by ST55 when 0x249 or 0x680 is set and 0x24C is clear", "helmet": G.imm(0x800B0A58), "shoes": 0, "armor": G.imm(0x800B0A60), "buster": [G.imm(0x800B0A60), 0, 0, G.imm(0x800B0A60)], "request_flag": 0x246, "active_flag": 0x24B, "restore_flags": [0x249, 0x680], "restored_blocker_flag": 0x24C, "restored_flag": 0x248}, "underwater_range": G.imm(0x800D0728), "underwater_flags": G.imm(0x800D0720), "firing_record": ["start_pose", "fire_pose", "end_pose", "fires"], "firing_table": hex(firing), "gauge_record": ["drain", "threshold", "recharge"], "gauge_table": hex(gauge), "level_table": hex(table), "weapons": weapons,
+		"attack_halved_when_save_byte16": 4, "skate_spark": {"source": "GAME 0x800CC9B8 spawns SLES 0x8003E918 class 3 (0x800D90EC), variant 0xE, whose row at 0x800DD6AC has no sideways speed", "variants": spark, "pages": export_effect_pages([spark], output.parent / "weapons")}, "outfit_override": {"source": "GAME 0x800B09D0 saves the outfit and Buster stats to 0x800E0B98, then 0x800B0A4C writes these values; 0x800B0A8C restores them. Called by ST0B/ST1B/ST1B01 when event flag 0x246 is set (and sets 0x24B), restored by ST55 when 0x249 or 0x680 is set and 0x24C is clear", "helmet": G.imm(0x800B0A58), "shoes": 0, "armor": G.imm(0x800B0A60), "buster": [G.imm(0x800B0A60), 0, 0, G.imm(0x800B0A60)], "request_flag": 0x246, "active_flag": 0x24B, "restore_flags": [0x249, 0x680], "restored_blocker_flag": 0x24C, "restored_flag": 0x248}, "underwater_range": G.imm(0x800D0728), "underwater_flags": G.imm(0x800D0720), "firing_record": ["start_pose", "fire_pose", "end_pose", "fires"], "firing_table": hex(firing), "gauge_record": ["drain", "threshold", "recharge"], "gauge_table": hex(gauge), "level_table": hex(table), "weapons": weapons,
 		"body_parts": {"source": "GAME 0x800CB678: damage = max(1, damage * (4 - (armor >> 1)) >> 2) and the knockdown test is accumulated damage > 0x10 + 4 * (4 - (armor >> 1)); GAME 0x800C8E54 charges 8 damage on the knockdown landing without a helmet; helmet 2 enables the roll dodge GAME 0x800CA824 -> 0x800CB008", "armor_base": 0x3BC, "armor_field": 0x1A4, "helmet_base": 0x3B8, "helmet_field": 0x1A2, "shoes_base": 0x3C8, "shoes_field": 0x1A3, "armor_multiplier": G.imm(0x800CB69C), "knockdown_base": G.imm(0x800CB6DC), "knockdown_step": 4, "helmetless_landing_damage": -G.imm(0x800C8E68)}}
-	write_output(Path(output) if output else ROOT / "assets/player/weapon_stats.json", json.dumps(result, indent=1) + "\n", encoding="utf-8"); return result
+	write_output(output, json.dumps(result, indent=1) + "\n", encoding="utf-8"); return result
 
 def gte_s16(v): v&=0xffff; return v-0x10000 if v&0x8000 else v
 def gte_s32(v): v&=0xffffffff; return v-(1<<32) if v&(1<<31) else v
@@ -2000,7 +2013,10 @@ def export_icefield_effects(output_dir=None):
 	write_output(output / "icefield_barrier.png", ui.png(32, 32, ui.hud_crop(ui.decode_page(stage_vram, barrier_page, barrier_clut, True), 0x80, 0x80, 32, 32)))
 	write_output(output / "icefield_death.png", ui.png(192, 96, ui.hud_crop(ui.decode_page(vram, 0x2E, 0x7C10, True), 0, 0, 192, 96)))
 	data = {"tick_rate": 25, "units_per_world": 256, "dust": {"source": "ST11T0x800E93C0/0x800EA28C/0x800EB290 -> SLES0x8003E918 class0 subtype3; GAME0x800D7FD8/0x800D8014/0x800D80B0", "tpage": tpage, "clut": clut, "flags": flags, "sound": sound, "frame_table": hex(table), "frames": frames, "size_base_raw": {"spitter": T.imm(0x800E9488), "burrower_burst": T.imm(0x800EA320), "burrower": T.imm(0x800EB330)}, "size_random_mask": 15, "trigger": "scratchpad frame counter bit4", "geometry": "SLES0x80039234 adds0x600 to sprite angle0: full square width=sqrt(2)*size_raw"}, "death": {"source": "ST11T0x800E9558/0x800EAA94/0x800EC9C4 -> SLES0x8003E820 class8; GAME0x800D3CA4/0x800D3D28/0x800D3FCC", "texture": "icefield_death.png", "spitter": {"radius_raw": T.imm(0x800E95B4), "y_offset_raw": -T.imm(0x800E95A8), "ticks": T.imm(0x800E95BC)}, "burrower": {"radius_raw": T.imm(0x800EAAE4), "y_offset_raw": -T.imm(0x800EAAD8), "ticks": T.imm(0x800EAAEC)}, "boss": {"radius_raw": T.imm(0x800ECA20), "y_offset_raw": -T.imm(0x800ECA14), "ticks": T.imm(0x800ECA28)}}, "spit": {"source": "ST11T0x800F2150[12] -> 0x800ED20C; 0x800ED610 three0xF0 annuli -> SLES0x800393D8", "textured": False, "charge_ticks": T.imm(0x800ED258), "charge_size_step_raw": T.imm(0x800ED2D8), "flight_size_raw": T.imm(0x800ED3F8), "life_ticks": T.imm(0x800ED3F0), "colors_rgb": [rgb(T.pair(0x800ED61C, 0x800ED620)), rgb(T.pair(0x800ED64C, 0x800ED650)), rgb(T.pair(0x800ED678, 0x800ED67C))], "segments": 32, "angle_step": 2, "start_index": -16, "blend": "additive GP0 mode1 from record0x2200xxxx", "rings": [["0", "size-(size>>1)"], ["size-(size>>2)", "size-(size>>1)"], ["size", "size-(size>>2)"]]}, "translucency": {"source": "ST11T0x800EA424 calls SLES0x8003F204(actor,1,1): actor+EB=0x22 -> additive", "fade_ticks": 16, "rgb": "counter*8 per channel (packed5-bit RGB counter at actor+E6)"}, "barrier": {"source": "ST11T0x800EFBE8 class 0x28 (pool 0x60 table 0x800F20AC): init 0x800EFC24, draw 0x800EFD00 (GP0 0x2E textured semi-transparent quads, page 0x2E mode additive 0x220)", "texture": "icefield_barrier.png", "texture_uv_raw": barrier_uv, "texture_rect": [128, 128, 32, 32], "page": barrier_page, "clut": barrier_clut, "columns": 2, "column_start_raw": [T.imm(0x800EFDB8), T.imm(0x800EFDAC)], "column_step_raw": [T.imm(0x800EFDB0), T.imm(0x800EFDA0)], "rows": T.imm(0x800F0160), "segments": T.imm(0x800F0150), "row_step_raw": T.imm(0x800F0168), "thickness_raw": T.imm(0x800EFEA4), "random_mask": T.imm(0x800EFDF4), "cell_mask_raw": 0xFE00, "y_offset_raw": T.imm(0x800EFC4C), "z_offset_raw": T.imm(0x800EFC60)}, "trig64": [list(struct.unpack_from("<hh", S.data, S.offset(0x80073E4C + index * 64 * 4))) for index in range(64)]}
-	write_output(output / "icefield_effects.json", json.dumps(data, indent=2) + "\n", encoding="utf-8"); return data
+	write_output(output / "icefield_effects.json", json.dumps(data, indent=2) + "\n", encoding="utf-8")
+	records = json.loads((ROOT / "assets/levels/ST11/scripted_actors.json").read_text(encoding="utf-8"))["native_encounter"]["barriers"]
+	arena = {"source": "ST11T class 0x28 (state 0x800EFBE8, init 0x800EFC24, removal 0x800F019C)", "profile": data["barrier"], "texture": "icefield_barrier.png", "barriers": [{"source_record_ram": record["source_record_ram"], "source_bytes_hex": record["source_bytes_hex"], "record_id": record["record_id"], "tile": record["tile"], "brightness": bytes.fromhex(record["source_bytes_hex"])[8], "transform_raw": record["transform_raw"], "area": 0, "placement": record["placement"], "boxes": record["boxes"]} for record in records]}
+	write_output(output / "arena_barrier.json", json.dumps(arena, indent=2) + "\n", encoding="utf-8"); return data
 
 def export_arena_barriers(output_dir=None):
 	import world
@@ -2044,17 +2060,18 @@ RUNNER_DIR = ROOT / "assets" / "runner"
 RUNNER_HLE = ROOT / "scripts" / "runner"
 RUNNER_OVERLAY_BASE, RUNNER_GAME_SIZE, RUNNER_RAM_SIZE = 0x800E7000, 0x3A000, 0x200000
 RUNNER_ENGINE_ROOTS = (0x8003C894, 0x8003CAD0, 0x8003CE00, 0x8003CBD0, 0x8003CA14, 0x8003CF08, 0x8003CCE8, 0x8003D0E8, 0x8003D010, 0x800C0818, 0x800C05E0, 0x8003D1EC, 0x800B8A7C, 0x800390C4, 0x800160EC, 0x800AE328, 0x800C0284, 0x800C256C, 0x800BB0F0, 0x800D97B4, 0x800C35B0, 0x800BA374, 0x800BA48C, 0x800B0244, 0x800C042C, 0x800BDBDC, 0x800C3C84, 0x8001D858, 0x800AEB30)
-RUNNER_STAGES = {name: {} for name in ("ST09", "ST0A", "ST0C", "ST0D", "ST1A", "ST1B", "ST21", "ST22", "ST23", "ST47", "ST53", "ST0E", "ST0F", "ST11", "ST12", "ST13", "ST14", "ST15", "ST16", "ST17", "ST18", "ST19", "ST1C", "ST1D", "ST1F", "ST24", "ST25", "ST26", "ST27", "ST28", "ST2B", "ST2D", "ST2E", "ST2F", "ST30", "ST31", "ST33", "ST34", "ST35", "ST36", "ST37", "ST38", "ST39", "ST3C", "ST3E", "ST40", "ST43", "ST44", "ST45", "ST46", "ST48", "ST4A", "ST4B", "ST4C", "ST4D", "ST41", "ST42", "ST4E", "ST4F", "ST50", "ST51", "ST55", "ST58", "ST59", "ST5A", "ST5B", "ST5C", "ST52", "ST54", "ST56", "ST04", "ST05", "ST06", "ST07", "ST57", "ST20", "ST29", "ST2A", "ST2C", "ST32", "ST3B")}
+RUNNER_STAGES = {name: {} for name in ("ST00", "ST01", "ST02", "ST03", "ST3D", "ST3F", "ST09", "ST0A", "ST0C", "ST0D", "ST1A", "ST1B", "ST21", "ST22", "ST23", "ST47", "ST53", "ST0E", "ST0F", "ST11", "ST12", "ST13", "ST14", "ST15", "ST16", "ST17", "ST18", "ST19", "ST1C", "ST1D", "ST1F", "ST24", "ST25", "ST26", "ST27", "ST28", "ST2B", "ST2D", "ST2E", "ST2F", "ST30", "ST31", "ST33", "ST34", "ST35", "ST36", "ST37", "ST38", "ST39", "ST3C", "ST3E", "ST40", "ST43", "ST44", "ST45", "ST46", "ST48", "ST4A", "ST4B", "ST4C", "ST4D", "ST41", "ST42", "ST4E", "ST4F", "ST50", "ST51", "ST55", "ST58", "ST59", "ST5A", "ST5B", "ST5C", "ST52", "ST54", "ST56", "ST04", "ST05", "ST06", "ST07", "ST57", "ST20", "ST29", "ST2A", "ST2C", "ST32", "ST3B", "ST08", "ST0B", "ST10", "ST49", "ST3A", "ST1E")}
 RUNNER_NO_MODELS = ("ST57",)
 RUNNER_MODULE_BASE, RUNNER_MODULES = 0x8010A000, tuple(f"PL00R{number:02X}" for number in range(1, 0x11))
 RUNNER_MODEL_BANK, RUNNER_ROOT_BANK = 0x80124800, 0x80154800
-RUNNER_OWNED_CLASSES = {"ST0F": {5, 7, 8, 19, 21, 27, 85, 96, 111}, "ST4A": {0, 21}}  # classes the port has records for (ST4A: Roll, the tutorial NPC, and the treasure chest of area 4) that the original code runs itself: the runner keeps them (attach rule "runner_classes") and the port spawns none
-RUNNER_OWNED_SCENES = {"ST0F": {0x50, 0x51, 0x52, 0x53, 0x54}, "ST0A": {0x4D}, "ST23": {0x57}, "ST47": {0x12}}  # scenes the port has contracts for that the original handlers start themselves (ST0F: the mine quest arrival, pre-boss, boss intro and defeat, refractor; ST0A 0x4D, ST23 0x57, ST47 0x12: a port-played scene never runs in a runner stage because the runner blocks the id and the port drops the spawn-set side effects that would start it)
+RUNNER_OWNED_CLASSES = {"ST0F": {5, 7, 8, 19, 21, 27, 85, 96, 111}, "ST4A": {0, 21}, "ST11": {23, 41, 59}, "ST08": {0}, "ST1E": {20, 99}, "ST13": {32, 38}, "ST41": {97}, "ST42": {97}, "ST18": {45}, "ST10": {55}}  # classes the port has records for (ST4A: Roll, the tutorial NPC, and the treasure chest of area 4; ST13, ST41, ST42: the blades, turrets and grabbers; ST18, ST10: the port has only some of the records of the class) that the original code runs itself: the runner keeps them (attach rule "runner_classes") and the port spawns none
+RUNNER_PORT_CLASSES = {"ST04": {71}}  # classes the port places without a class number in its tables (ST04: the steering wheel, a stage prop the travel menu turns)
+RUNNER_OWNED_SCENES = {"ST0F": {0x50, 0x51, 0x52, 0x53, 0x54}, "ST0A": {0x4D}, "ST23": {0x57}, "ST47": {0x12}, "ST11": {0x2A}, "ST04": {0x4C}, "ST08": {0x4F, 0x55}, "ST3A": {6}, "ST49": {0x18}, "ST09": {0x4E}, "ST24": {0x56}, "ST48": {0x58}, "ST0B": {0x27}, "ST39": {5}}  # scenes the port has contracts for that the original handlers start themselves (ST0F: the mine quest arrival, pre-boss, boss intro and defeat, refractor; ST0A 0x4D, ST23 0x57, ST47 0x12: a port-played scene never runs in a runner stage because the runner blocks the id and the port drops the spawn-set side effects that would start it)
 RUNNER_ORIGINAL_START = ("ST4A", "ST55")  # menu starts (no arrival transform) keep the player where the original stage set-up puts him: the tutorial and the license test begin at their own start points
 RUNNER_LIFT_CLASSES = {"ST4A": (0x25,)}  # class 0x25 is the liftable block of the tutorial's Lifter lesson (area 3 corridor, effect pool objects: idle state 1, carried 2, thrown 3, broken 4): the port's Lifter picks it up and throws it through the original block code
 RUNNER_KEEP_LOCAL_FLAGS = ("ST4A", "ST55")  # in-stage area changes of the original (request type 0xFF, GAME 0x800BA48C(-1)) keep the area-local flags 0x680-0x6DF and 0x710-0x74F (only the stage load, 0x800BA374 -> 0x800C02D0, clears them): the port does not clear them on its room loads here, the tutorial and test progress live in them
-RUNNER_MIN_STORY = {"ST39": 1, "ST3C": 12}  # ST39: the new-game opening (story byte 0) stays on the port scene contract; ST3C: the story byte whose area handler starts scene 0x5D (scripted_actors dispatch row 12), earlier story keeps the port content (ST09 had a gate at 16 for scene 0x72; it runs at every story byte now)
-RUNNER_VALIDATED = ("ST09", "ST0A", "ST0C", "ST0D", "ST1A", "ST1B", "ST21", "ST22", "ST23", "ST47", "ST53", "ST0E", "ST0F", "ST12", "ST13", "ST14", "ST15", "ST16", "ST17", "ST18", "ST19", "ST1C", "ST1D", "ST1F", "ST24", "ST25", "ST26", "ST27", "ST28", "ST2D", "ST2E", "ST2F", "ST30", "ST31", "ST33", "ST34", "ST35", "ST36", "ST37", "ST38", "ST39", "ST3C", "ST3E", "ST40", "ST41", "ST42", "ST43", "ST44", "ST45", "ST46", "ST48", "ST4A", "ST4B", "ST4C", "ST4D", "ST4E", "ST4F", "ST50", "ST51", "ST55", "ST58", "ST59", "ST5A", "ST5B", "ST5C", "ST52", "ST54", "ST56", "ST57", "ST20", "ST29", "ST2A", "ST2B", "ST2C", "ST32", "ST3B")
+RUNNER_MIN_STORY = {"ST3C": 12}  # ST3C: the story byte whose area handler starts scene 0x5D (scripted_actors dispatch row 12), earlier story keeps the port content (ST09 had a gate at 16 for scene 0x72; it runs at every story byte now)
+RUNNER_VALIDATED = ("ST3D", "ST3F", "ST04", "ST05", "ST06", "ST07", "ST08", "ST0B", "ST10", "ST1E", "ST49", "ST3A", "ST09", "ST0A", "ST0C", "ST0D", "ST1A", "ST1B", "ST21", "ST22", "ST23", "ST47", "ST53", "ST0E", "ST0F", "ST11", "ST12", "ST13", "ST14", "ST15", "ST16", "ST17", "ST18", "ST19", "ST1C", "ST1D", "ST1F", "ST24", "ST25", "ST26", "ST27", "ST28", "ST2D", "ST2E", "ST2F", "ST30", "ST31", "ST33", "ST34", "ST35", "ST36", "ST37", "ST38", "ST39", "ST3C", "ST3E", "ST40", "ST41", "ST42", "ST43", "ST44", "ST45", "ST46", "ST48", "ST4A", "ST4B", "ST4C", "ST4D", "ST4E", "ST4F", "ST50", "ST51", "ST55", "ST58", "ST59", "ST5A", "ST5B", "ST5C", "ST52", "ST54", "ST56", "ST57", "ST20", "ST29", "ST2A", "ST2B", "ST2C", "ST32", "ST3B")
 def runner_attach_rule(name):
 	"""Whether the runner attaches (only stages whose headless run is clean), and what the port already owns in a stage: actor classes from its scripted, NPC, mine and dungeon-enemy tables and the scene contracts it plays itself; the runner kills those actors, hides door models and does not start those scenes."""
 	import world
@@ -2062,6 +2079,7 @@ def runner_attach_rule(name):
 	def walk(value):
 		if isinstance(value, dict):
 			for key, item in value.items():
+				if key == "unported_native_script_paths": continue  # the port spawns nothing for these: the original keeps them
 				if key == "actor_class" and isinstance(item, int): classes.add(item)
 				else: walk(item)
 		elif isinstance(value, list):
@@ -2073,6 +2091,7 @@ def runner_attach_rule(name):
 	scenes = {int(path.stem[6:8], 16) for path in directory.glob("scene_??.json")}
 	travel = ROOT / "assets/levels/ST01/flutter_travel.json"
 	if travel.exists(): scenes |= {entry["landing_scene"] for stage, entry in json.loads(travel.read_text(encoding="utf-8"))["docks"].items() if stage == name and "landing_scene" in entry and stage != "ST08"}
+	classes |= RUNNER_PORT_CLASSES.get(name, set())
 	classes -= RUNNER_OWNED_CLASSES.get(name, set())
 	scenes -= RUNNER_OWNED_SCENES.get(name, set())
 	return {"enabled": name in RUNNER_VALIDATED, **({"lift_classes": list(RUNNER_LIFT_CLASSES[name])} if name in RUNNER_LIFT_CLASSES else {}), **({"keep_local_flags": True} if name in RUNNER_KEEP_LOCAL_FLAGS else {}), **({"runner_classes": sorted(RUNNER_OWNED_CLASSES[name])} if name in RUNNER_OWNED_CLASSES else {}), **({"original_start": True} if name in RUNNER_ORIGINAL_START else {}), **({"min_story": RUNNER_MIN_STORY[name]} if name in RUNNER_MIN_STORY else {}), "port_classes": sorted(classes), "port_scenes": sorted(scenes)}
@@ -2409,39 +2428,82 @@ def runner_closure(recompiler, roots):
 		seen[entry] = function; work.extend(call for call in function.calls if call not in seen)
 	return seen, hardware, errors
 RUNNER_SUBSTAGE_BANK = 0x8013C800
-RUNNER_SUBSTAGE_BANKS = {"ST0F": {"pack": "ST0F01.BIN", "offset": 0}, "ST12": {"pack": "ST1201.BIN", "offset": 0x134C}, "ST13": {"pack": "ST1301.BIN", "section": 0x11000, "offset": 0x2530}, "ST14": {"pack": "ST1401.BIN", "offset": 0x1980}, "ST1C": {"pack": "ST1C01.BIN", "offset": 0xFAC, "loads": {0xA3: ("ST1C01.BIN", 0xFAC, 1), 0xA4: ("ST1C02.BIN", 0, 0)}}, "ST3C": {"loads": {0x105: ("ST3C02.BIN", 0x7AC, 1)}}}  # sub-stage 1 of the Manda ruins: the final zone's actor bank (classes 0x24, 0x2B, 0x3E); ST1C01: the actor bank of the post-boss scene 0x13 (classes 0x5D, 0x5A, 0x2F, 0x59, 0x68: the offset skips the player-clip block it shares with the stage archive)
+RUNNER_SUBSTAGE_BANKS = {"ST0F": {"pack": "ST0F01.BIN", "offset": 0}, "ST12": {"pack": "ST1201.BIN", "offset": 0x134C}, "ST13": {"pack": "ST1301.BIN", "section": 0x11000, "offset": 0x2530}, "ST14": {"pack": "ST1401.BIN", "offset": 0x1980}, "ST1C": {"pack": "ST1C01.BIN", "offset": 0xFAC}}  # sub-stage 1 of the Manda ruins: the final zone's actor bank (classes 0x24, 0x2B, 0x3E); ST1C01: the actor bank of the post-boss scene 0x13 (classes 0x5D, 0x5A, 0x2F, 0x59, 0x68: the offset skips the player-clip block it shares with the stage archive)
 def runner_substage_bank(name, data=False):
 	"""The actor model bank of a stage's sub-stage pack (ST<nn>01.BIN section 0, an uncompressed type-10 section: the bank table sits `offset` bytes after the 0x30 byte header), which the original area set-up loads at 0x8013C800 and points the model bank pointer (scratch 0x1F800074) at; the runner preloads it there."""
 	rule = RUNNER_SUBSTAGE_BANKS.get(name)
 	if not rule: return {}
-	result = {}
-	if "pack" in rule:  # a rule without a pack only lists disc reads ("loads")
-		pack = (ROOT / "build/disc-assets/DAT" / rule["pack"]).read_bytes(); section = rule.get("section", 0)
-		if section: bank = disc.decompress_section(pack, section)[0][rule["offset"]:]  # a compressed pack section (ST1301)
-		else: size = struct.unpack_from("<I", pack, 4)[0]; bank = pack[0x30 + rule["offset"]:0x30 + size]
-		if RUNNER_SUBSTAGE_BANK + len(bank) > RUNNER_ROOT_BANK: raise ValueError(f"{name} sub-stage bank overflows its loader bank")
-		result = {"bank1": {"address": RUNNER_SUBSTAGE_BANK, "size": len(bank), "file": f"{name}.bank1.bin", "models_directory": rule["pack"][:-4] + f"_{section:05X}"}}
-		if data: result["bank1_data"] = bank
-	if rule.get("loads"):  # disc reads the original queues (SLES 0x8001B2D8, file id at command +2): ST1C scene 0x13 asks for file 0xA3 (ST1C01) at tick 2462 and 0xA4 (ST1C02) at tick 7444. Bank 1 is the sub-stage bank at 0x8013C800 (scratch parity 1); ST1C02 is a type-10 archive without the player-clip prefix, 12 models (it adds class 0x1D, the door guards) that fits the 0x18000 bytes of bank 0, which it replaces (its textures also upload the palette rows 505/506/508 of areas 3 and 4)
-		loads = {}
-		for file_id, (pack_name, offset, bank) in rule["loads"].items():
-			pack = (ROOT / "build/disc-assets/DAT" / pack_name).read_bytes(); size = struct.unpack_from("<I", pack, 4)[0]; blob = pack[0x30 + offset:0x30 + size]; address = RUNNER_SUBSTAGE_BANK if bank else RUNNER_MODEL_BANK
-			if address + len(blob) > (RUNNER_ROOT_BANK if bank else RUNNER_SUBSTAGE_BANK): raise ValueError(f"{name} file {file_id:#x} overflows its loader bank")
-			loads[str(file_id)] = {"address": address, "size": len(blob), "file": f"{name}.bank_{file_id:02x}.bin", "models_directory": pack_name[:-4] + "_00000", "bank": bank, "vram": f"{name}.bank_{file_id:02x}.vram.bin"}; (result.setdefault("bank_loads_data", {}).__setitem__(file_id, blob) if data else None)
-		result["bank_loads"] = loads
+	pack = (ROOT / "build/disc-assets/DAT" / rule["pack"]).read_bytes(); section = rule.get("section", 0)
+	if section: bank = disc.decompress_section(pack, section)[0][rule["offset"]:]  # a compressed pack section (ST1301)
+	else: size = struct.unpack_from("<I", pack, 4)[0]; bank = pack[0x30 + rule["offset"]:0x30 + size]
+	if RUNNER_SUBSTAGE_BANK + len(bank) > RUNNER_ROOT_BANK: raise ValueError(f"{name} sub-stage bank overflows its loader bank")
+	result = {"bank1": {"address": RUNNER_SUBSTAGE_BANK, "size": len(bank), "file": f"{name}.bank1.bin", "models_directory": rule["pack"][:-4] + f"_{section:05X}"}}
+	if data: result["bank1_data"] = bank
 	return result
-RUNNER_AREA_BANKS = {"ST13": {1: "ST1301.BIN"}}  # areas whose sub-stage archive replaces the stage's model archive at the loader's bank: ST13 area 1 (the boss arena, scene 9) addresses its class 0x24 model only in ST1301.BIN (same root as ST13.BIN, 17 models); the stage load that would swap it is skipped by the runner
-def runner_area_banks(name, data=False):
-	"""The model archives (first type-0x0C section) of the sub-stage packs of RUNNER_AREA_BANKS, written as `<stage>.area<n>.models.bin`."""
-	rules = RUNNER_AREA_BANKS.get(name)
-	if not rules: return {}
-	result = {"area_banks": {}}; blobs = {}
-	for area, pack in rules.items():
-		source = (ROOT / "build/disc-assets/DAT" / pack).read_bytes(); offset = next(offset for offset in range(0x400, len(source) - 12, 0x400) if struct.unpack_from("<I", source, offset)[0] == 0x0C); blob = disc.decompress_section(source, offset)[0]
-		if RUNNER_MODEL_BANK + len(blob) > RUNNER_ROOT_BANK: raise ValueError(f"{name} area {area} model archive overflows its loader bank")
-		result["area_banks"][str(area)] = {"models": {"address": RUNNER_MODEL_BANK, "size": len(blob), "file": f"{name}.area{area}.models.bin"}, "models_directory": f"{pack[:-4]}_{offset:05X}"}; blobs[area] = blob
-	if data: result["area_banks_data"] = blobs
-	return result
+RUNNER_READ, RUNNER_PRELOADED = 0x8001B2D8, ("ST0F", "ST12", "ST13", "ST14")  # SLES: queues a disc file read; the stages whose sub-stage bank is preloaded instead
+def runner_vram_patch(source, label):
+	"""The video memory bytes a file's texture records write: span count, (start, length) pairs, then the bytes of the spans; None without texture records."""
+	import re, world
+	clear, full = bytearray(1024 * 512 * 2), bytearray(b"\xFF" * (1024 * 512 * 2))
+	if not world.texture_uploads(source, clear, label) or not world.texture_uploads(source, full, label): return None
+	written = (int.from_bytes(clear, "little") ^ int.from_bytes(full, "little")).to_bytes(len(clear), "little").translate(bytes([1]) + bytes(255)); spans = [match.span() for match in re.finditer(b"\x01+", written)]  # both images agree only on the bytes the records write
+	return struct.pack(f"<{1 + 2 * len(spans)}I", len(spans), *(value for start, end in spans for value in (start, end - start))) + b"".join(clear[start:end] for start, end in spans)
+def runner_stream(name, data=False):
+	"""The stream the credits stage plays (SLES 0x8001BAC8): its length in chunks (the clock at 0x8019E20C), the seconds of a chunk, and the pages uploaded after the chunk they follow in the file."""
+	if name != "ST57": return {}
+	import audio; pages, clock, count = [], 0, 0
+	for record in audio.credits_records():
+		if record[0] == "audio": clock = record[2]; count = max(count, len(record[3]))
+		else: pages.append({"clock": clock, "vram": f"{name}.page_{len(pages):02d}.vram.bin", **({"vram_data": runner_vram_patch(record[1], "STAFF")} if data else {})})
+	return {"stream": {"file": audio.CREDITS_STREAM, "chunks": clock + 1, "chunk_seconds": count / 16 * 28 / audio.CREDITS_RATE, "pages": pages}}
+def runner_pack_loads(name, data=False):
+	"""The packs the stage's overlay reads while it runs (calls of 0x8001B2D8 with the file id as a constant): the loader puts a pack's model archive (a type-10 section) in the bank that is not in use (0x80018B04), and the table follows the clip blocks whose lengths carry bit 31 or 30 (0x80023040)."""
+	if name in RUNNER_PRELOADED: return {}
+	overlay = (ROOT / "build/disc-assets/DAT" / runner_stage(name)["overlay"]).read_bytes()[0x30:]; words = struct.unpack(f"<{len(overlay) // 4}I", overlay[:len(overlay) // 4 * 4]); names = runner_file_names(); ids = []
+	for index, word in enumerate(words):
+		if word != 0x0C000000 | (RUNNER_READ >> 2 & 0x3FFFFFF): continue
+		file_id = next((words[at] & 0xFFFF for at in [index + 1, *range(index - 1, max(index - 25, -1), -1)] if words[at] >> 16 == 0x2404), None)
+		if file_id in names and file_id not in ids: ids.append(file_id)
+	loads = {}
+	for file_id in ids:
+		pack = (ROOT / "build/disc-assets/DAT" / f"{names[file_id]}.BIN").read_bytes(); kind, size = struct.unpack_from("<2I", pack); entry, stem = {}, f"{name}.bank_{file_id:02x}"
+		if kind == 0x0A:
+			blob, table = pack[0x30:0x30 + size], 0
+			while struct.unpack_from("<I", blob, table)[0] & 0xC0000000: table += struct.unpack_from("<I", blob, table)[0] & 0x3FFFFFFF
+			if len(blob) > RUNNER_SUBSTAGE_BANK - RUNNER_MODEL_BANK: raise ValueError(f"{name} file {file_id:#x} overflows its loader bank")
+			entry = {"size": len(blob), "table": table, "file": f"{stem}.bin", "models_directory": f"{names[file_id]}_00000"}
+			if data: entry["data"] = blob
+		patch = runner_vram_patch(pack, names[file_id])
+		if patch:
+			entry["vram"] = f"{stem}.vram.bin"
+			if data: entry["vram_data"] = patch
+		if entry: loads[str(file_id)] = entry
+	return loads
+RUNNER_FILE_TABLES, RUNNER_SELECTORS, RUNNER_FIRST_STAGE_FILE = (0x800DBAB4, 0x800DBB70), 0x800DC188, 0x3A  # GAME: file ids of each stage's archive and overlay, and the function per stage (called by 0x800BA7B0 before a stage loads) that rewrites them by story byte and flags
+def runner_file_names():
+	"""File id to name of the DAT stage files: ids run from 0x3A in name order (the sizes in the SLES file table 0x800684A0 confirm it)."""
+	return {RUNNER_FIRST_STAGE_FILE + index: name for index, name in enumerate(sorted(path.stem for path in (ROOT / "build/disc-assets/DAT").glob("ST*.BIN")))}
+def runner_selectors(image):
+	ram = image.ram(); return sorted({struct.unpack_from("<I", ram, RUNNER_SELECTORS - 0x80000000 + 4 * int(name[2:], 16))[0] for name in RUNNER_STAGES})
+def runner_archives(name, image, data=False):
+	"""Every archive/overlay pair other than the default one that the stage's selector returns over all story bytes, areas and values of the flags it tests, with the archive's models and the video memory after both files are uploaded."""
+	disc.ensure_package("unicorn", "unicorn==2.1.4"); import unicorn, itertools; from unicorn import mips_const
+	number = int(name[2:], 16); base = image.ram(); selector = struct.unpack_from("<I", base, RUNNER_SELECTORS - 0x80000000 + 4 * number)[0]; words = struct.unpack_from("<64I", base, selector - 0x80000000); end = next(index for index, word in enumerate(words) if word == 0x03E00008) + 2
+	flags = sorted({words[index + step] & 0xFFFF for index in range(end) if words[index] == 0x0C000000 | (0x800C05B4 >> 2 & 0x3FFFFFF) for step in (-1, 1) if words[index + step] >> 16 == 0x2404}); pairs = set(); block = 0x9C7E8
+	cpu = unicorn.Uc(unicorn.UC_ARCH_MIPS, unicorn.UC_MODE_MIPS32 | unicorn.UC_MODE_LITTLE_ENDIAN); cpu.mem_map(0, 0x200000); cpu.mem_write(0, base[:0x200000])
+	for story, area, values in itertools.product(range(0x15), range(10), itertools.product((0, 1), repeat=len(flags))):
+		for start, size in ((0x98538, 0x100), (0xDBAB4, 0x178)): cpu.mem_write(start, base[start:start + size])
+		cpu.mem_write(block + 0x11, bytes((area,))); cpu.mem_write(block + 0x14, bytes((story,)))
+		for flag, value in zip(flags, values):
+			cpu.reg_write(mips_const.UC_MIPS_REG_A0, flag); cpu.reg_write(mips_const.UC_MIPS_REG_SP, 0x801FF000); cpu.reg_write(mips_const.UC_MIPS_REG_GP, 0x8007890C); cpu.reg_write(mips_const.UC_MIPS_REG_RA, 0x80000800); cpu.emu_start(0x800C0558 if value else 0x800C0584, 0x80000800)
+		cpu.reg_write(mips_const.UC_MIPS_REG_A0, number); cpu.reg_write(mips_const.UC_MIPS_REG_SP, 0x801FF000); cpu.reg_write(mips_const.UC_MIPS_REG_RA, 0x80000800); cpu.emu_start(0x800BA7B0, 0x80000800)
+		pairs.add(tuple(struct.unpack("<H", cpu.mem_read(table - 0x80000000 + 2 * number, 2))[0] for table in RUNNER_FILE_TABLES))
+	default = tuple(struct.unpack_from("<H", base, table - 0x80000000 + 2 * number)[0] for table in RUNNER_FILE_TABLES); result, blobs = {}, {}; names = runner_file_names(); stage_root = disc.decompress_section((ROOT / "build/disc-assets/DAT" / runner_stage(name)["source"]).read_bytes(), 0)[0]
+	for archive, overlay in sorted(pairs - {default}):
+		key = f"{archive:x}_{overlay:x}"; source = (ROOT / "build/disc-assets/DAT" / f"{names[archive]}.BIN").read_bytes(); offset = next(offset for offset in range(0, len(source) - 12, 0x400) if struct.unpack_from("<I", source, offset)[0] == 0x0C); blob, root = disc.decompress_section(source, offset)[0], disc.decompress_section(source, 0)[0]
+		if RUNNER_MODEL_BANK + len(blob) > RUNNER_ROOT_BANK or RUNNER_ROOT_BANK + len(root) > 0x8017E000: raise ValueError(f"{name} archive {names[archive]} overflows its loader bank")
+		result[key] = {"models": {"address": RUNNER_MODEL_BANK, "size": len(blob), "file": f"{name}.{key}.models.bin"}, "models_directory": f"{names[archive]}_{offset:05X}", "vram": f"{name}.{key}.vram.bin", **({"root": {"address": RUNNER_ROOT_BANK, "size": len(root), "file": f"{name}.{key}.root.bin"}} if root != stage_root else {})}; blobs[key] = (blob, root if root != stage_root else None, names[overlay], names[archive])
+	return blobs if data else {"archives": result} if result else {}
 def runner_stage_blobs(name, image, data=False):
 	"""Decompressed stage root and model archive at the addresses the original loader fills for bank 0 (SLES 0x80026770 and 0x80023040 then publish them through scratch 0x1F800080 and 0x1F800074)."""
 	source = (ROOT / "build/disc-assets/DAT" / runner_stage(name)["source"]).read_bytes(); root = disc.decompress_section(source, 0)[0]; models = disc.decompress_section(source, runner_stage(name)["models"])[0] if runner_stage(name)["models"] is not None else b""
@@ -2449,11 +2511,11 @@ def runner_stage_blobs(name, image, data=False):
 	result = {"root": {"address": RUNNER_ROOT_BANK, "size": len(root), "file": f"{name}.root.bin"}, **({"models": {"address": RUNNER_MODEL_BANK, "size": len(models), "file": f"{name}.models.bin"}} if models else {})}
 	if data: result.update(root_data=root, models_data=models)
 	return result
-def runner_vram(name):
+def runner_vram(name, overlay=None, archive=None):
 	"""The 1024 x 512 video memory image (little-endian 16-bit words) after the common game textures, the common player textures, the stage overlay and the stage root are uploaded; effect and sprite packets sample it."""
 	import world, ui
 	disc_assets = ROOT / "build/disc-assets"; vram = bytearray(ui.textures(disc_assets / "COMMON/GAME.BIN")[0])
-	for label, path in (("COMMON/PL00T.BIN", disc_assets / "COMMON/PL00T.BIN"), (f"DAT/{name}T.BIN", disc_assets / "DAT" / f"{name}T.BIN"), (f"DAT/{name}.BIN", disc_assets / "DAT" / f"{name}.BIN")): world.texture_uploads(path.read_bytes(), vram, label)
+	for label, path in (("COMMON/PL00T.BIN", disc_assets / "COMMON/PL00T.BIN"), (f"DAT/{overlay or name + 'T'}.BIN", disc_assets / "DAT" / f"{overlay or name + 'T'}.BIN"), (f"DAT/{archive or name}.BIN", disc_assets / "DAT" / f"{archive or name}.BIN")): world.texture_uploads(path.read_bytes(), vram, label)
 	return bytes(vram)
 def runner_sections(path):
 	"""The sections of a PL00P/PL00R file: a 0x30 byte header (type 1, size, sector count, load address) then the data, each padded to 0x800."""
@@ -2469,12 +2531,12 @@ def export_runner(stages=None, output_dir=None, trace=False):
 	modules = [module for module in RUNNER_MODULES if not stages or module in stages]
 	for name in names:
 		image = MipsImage(runner_stage(name)["overlay"]); recompiler = MipsRecompiler(image); entries, end = runner_overlay_entries(recompiler)
-		seen, found, failed = runner_closure(recompiler, entries + list(RUNNER_ENGINE_ROOTS) + runner_engine_pointers(image) + sorted(hle)); hardware.update(found); errors += failed
+		seen, found, failed = runner_closure(recompiler, entries + list(RUNNER_ENGINE_ROOTS) + [0x800BA7B0] + runner_selectors(image) + runner_engine_pointers(image) + sorted(hle)); hardware.update(found); errors += failed
 		unit_of = lambda address, image=image: ("engine" if image.unit(address) in ("SLES", "GAME") else "ovl") if image.unit(address) and address not in hardware else None
 		emitter = MipsEmitter(image, unit_of, hle, trace); overlay = [function for function in seen.values() if function and unit_of(function.entry) == "ovl"]; overlays[name] = (emitter, overlay)
 		for function in seen.values():
 			if function and unit_of(function.entry) == "engine" and function.entry not in engine: engine[function.entry] = (emitter, function)
-		manifest["stages"][name] = {"unit": f"{name}.gd", "image": f"{name}.bin", "base": RUNNER_OVERLAY_BASE, "functions": len(overlay), "code_end": end, "vram": f"{name}.vram.bin", "models_directory": f"{name}_{runner_stage(name)['models']:05X}" if runner_stage(name)["models"] is not None else f"{name}_none", "attach": runner_attach_rule(name), **runner_stage_blobs(name, image), **runner_substage_bank(name), **runner_area_banks(name)}
+		manifest["stages"][name] = {"unit": f"{name}.gd", "image": f"{name}.bin", "base": RUNNER_OVERLAY_BASE, "functions": len(overlay), "code_end": end, "vram": f"{name}.vram.bin", "models_directory": f"{name}_{runner_stage(name)['models']:05X}" if runner_stage(name)["models"] is not None else f"{name}_none", "attach": runner_attach_rule(name), **runner_stage_blobs(name, image), **runner_substage_bank(name), "bank_loads": runner_pack_loads(name), **runner_stream(name), **runner_archives(name, image)}
 	for name in modules:
 		image = MipsImage(module=name); recompiler = MipsRecompiler(image); entries, end = runner_overlay_entries(recompiler)
 		seen, found, failed = runner_closure(recompiler, entries + list(RUNNER_ENGINE_ROOTS) + runner_engine_pointers(image) + sorted(hle)); hardware.update(found); errors += failed
@@ -2501,12 +2563,14 @@ def export_runner(stages=None, output_dir=None, trace=False):
 			if blobs.get(kind): write_output(output / f"{name}.{kind}.bin", blobs.pop(kind + "_data"))
 		if name in RUNNER_SUBSTAGE_BANKS:
 			banks = runner_substage_bank(name, True)
-			if "bank1_data" in banks: write_output(output / f"{name}.bank1.bin", banks["bank1_data"])
-			for file_id, blob in banks.get("bank_loads_data", {}).items(): write_output(output / f"{name}.bank_{file_id:02x}.bin", blob)
-			loaded = bytearray(runner_vram(name))  # the textures each queued pack uploads (SLES 0x8001B2D8 reads) are applied cumulatively, in load order
-			for file_id, (pack_name, _, _) in RUNNER_SUBSTAGE_BANKS[name].get("loads", {}).items():
-				import world; world.texture_uploads((ROOT / "build/disc-assets/DAT" / pack_name).read_bytes(), loaded, "DAT/" + pack_name); write_output(output / f"{name}.bank_{file_id:02x}.vram.bin", bytes(loaded))
-		for area, blob in runner_area_banks(name, True).get("area_banks_data", {}).items(): write_output(output / f"{name}.area{area}.models.bin", blob)
+			write_output(output / f"{name}.bank1.bin", banks["bank1_data"])
+		for entry in runner_pack_loads(name, True).values():
+			for kind, blob in (("file", entry.get("data")), ("vram", entry.get("vram_data"))):
+				if blob: write_output(output / entry[kind], blob)
+		for page in runner_stream(name, True).get("stream", {}).get("pages", []): write_output(output / page["vram"], page["vram_data"])
+		for key, (blob, root, overlay, archive) in runner_archives(name, image, True).items():
+			write_output(output / f"{name}.{key}.models.bin", blob); write_output(output / f"{name}.{key}.vram.bin", runner_vram(name, overlay, archive))
+			if root: write_output(output / f"{name}.{key}.root.bin", root)
 		write_output(output / f"{name}.vram.bin", runner_vram(name))
 	for name in modules:
 		for index, (address, data) in enumerate(runner_sections(COMMON / (name + ".BIN"))): write_output(output / f"{name}.s{index}.bin", data)
@@ -2535,7 +2599,7 @@ def runner_project(work, driver):
 	"""Writes a minimal project in build/ that holds the runner scripts and a main scene running one driver script, so headless checks never start the game's autoloads."""
 	import shutil
 	(work / "scripts/runner").mkdir(parents=True, exist_ok=True)
-	for name in ("mips_unit.gd", "mips_machine.gd", "gte.gd", "hle.gd", "hle_bios.gd", "runner_bridge.gd", "runner_gpu.gd", "runner_session.gd", driver + ".gd"): shutil.copyfile(RUNNER_HLE / name, work / "scripts/runner" / name)
+	for name in ("mips_unit.gd", "mips_machine.gd", "gte.gd", "hle.gd", "hle_bios.gd", "runner_tube.gd", "runner_bridge.gd", "runner_gpu.gd", "runner_session.gd", driver + ".gd"): shutil.copyfile(RUNNER_HLE / name, work / "scripts/runner" / name)
 	(work / "project.godot").write_text(f'config_version=5\n[application]\nconfig/name="{driver}"\nrun/main_scene="res://main.tscn"\n', encoding="utf-8")
 	(work / "main.tscn").write_text(f'[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://scripts/runner/{driver}.gd" id="1"]\n[node name="Driver" type="Node"]\nscript = ExtResource("1")\n', encoding="utf-8")
 def runner_pilot(engine, stage="ST1D", directory=None):

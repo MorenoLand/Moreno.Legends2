@@ -4,10 +4,18 @@ signal moved
 signal opened
 signal press_started
 signal engine_scene_requested(stage: String)
+signal difficulty_selected(value: int)
+signal cancelled
+## Difficulty page rows (DEMO 0x800AE7A4): x, y with all four rows shown, width; a row's difficulty is mapped by DEMO 0x800ADA94.
+const DIFFICULTY_ROWS := [[260, 272, 120], [224, 312, 192], [256, 352, 128], [216, 392, 208]]
+const DIFFICULTY_VALUES := [0, 1, 3, 4]
 var manifest: Dictionary = {}
 var logo: TextureRect
 var cursor: TextureRect
 var buttons: Array[TextureButton] = []
+var rows: Array[TextureButton] = []
+var row := 0
+var row_limit := 0
 var background: TextureRect
 var selection := 0
 var phase := "logo_in"
@@ -68,6 +76,15 @@ func _ready() -> void:
 		buttons[index].focus_neighbor_left = buttons[index].focus_neighbor_top
 		buttons[index].focus_neighbor_bottom = buttons[index].get_path_to(buttons[(index + 1) % buttons.size()])
 		buttons[index].focus_neighbor_right = buttons[index].focus_neighbor_bottom
+	for index in range(DIFFICULTY_ROWS.size()):
+		var button := TextureButton.new()
+		button.ignore_texture_size = true
+		button.stretch_mode = TextureButton.STRETCH_SCALE
+		button.pressed.connect(func(): difficulty_selected.emit(DIFFICULTY_VALUES[index]))
+		button.focus_entered.connect(func(): _point_row(index))
+		button.mouse_entered.connect(func(): button.grab_focus())
+		add_child(button)
+		rows.append(button)
 	cursor = TextureRect.new()
 	cursor.texture = _texture("title_cursor")
 	cursor.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -93,10 +110,12 @@ func _layout() -> void:
 	_place(prompt, manifest["press_start_phase"]["prompt_rect"], offset, factor)
 	_place(copyright, manifest["press_start_phase"]["copyright_rect"], offset, factor)
 	for index in range(buttons.size()): _place(buttons[index], layout["button_rects"][index], offset, factor)
+	for index in range(rows.size()): _place(rows[index], [DIFFICULTY_ROWS[index][0], DIFFICULTY_ROWS[index][1] + (3 - row_limit) * 20, DIFFICULTY_ROWS[index][2], 40], offset, factor)
 	if cursor != null:
 		_place(cursor, layout["cursor_rect"], offset, factor)
 		for button in buttons:
 			if button.has_focus(): _point(button)
+		if phase == "difficulty": _point_row(row)
 func _place(node: Control, coordinates: Array, offset: Vector2, factor: float) -> void:
 	node.position = offset + Vector2(float(coordinates[0]), float(coordinates[1])) * factor
 	node.size = Vector2(float(coordinates[2]), float(coordinates[3])) * factor
@@ -109,8 +128,28 @@ func _point(button: TextureButton) -> void:
 		var action := str(entry.get_meta("action"))
 		entry.texture_normal = _button_texture(action, entry == button)
 	if cursor != null: cursor.position.y = button.position.y + (button.size.y - cursor.size.y) * 0.5
+func _point_row(index: int) -> void:
+	if index != row:
+		row = index
+		moved.emit()
+	for entry in range(rows.size()): rows[entry].texture_normal = load("res://assets/menu/title_difficulty_%d%s.png" % [entry, "_selected" if entry == row else ""]) as Texture2D
+	if cursor != null: cursor.position.y = rows[row].position.y + (rows[row].size.y - cursor.size.y) * 0.5
+## Rows 0..limit are offered (DEMO 0x800ADAE8); the page always opens on row 0 (DEMO 0x800AD9E4).
+func show_difficulty(limit: int) -> void:
+	phase = "difficulty"
+	row = 0
+	row_limit = mini(limit, rows.size() - 1)
+	for index in range(row_limit + 1):
+		rows[index].focus_neighbor_top = rows[index].get_path_to(rows[posmod(index - 1, row_limit + 1)])
+		rows[index].focus_neighbor_bottom = rows[index].get_path_to(rows[(index + 1) % (row_limit + 1)])
+		rows[index].focus_neighbor_left = NodePath(".")
+		rows[index].focus_neighbor_right = NodePath(".")
+	_apply_phase()
+	_layout()
+	focus_first()
 func focus_first() -> void:
 	if phase == "menu" and not buttons.is_empty(): buttons[selection].grab_focus()
+	elif phase == "difficulty": rows[row].grab_focus()
 func _physics_process(delta: float) -> void:
 	if not visible or manifest.is_empty(): return
 	native_ticks += delta
@@ -130,10 +169,10 @@ func _physics_process(delta: float) -> void:
 				idle_counter -= 1
 				if idle_counter < 0:
 					idle_counter = int(manifest["press_start_phase"]["idle_updates"])
-			"menu":
+			"menu", "difficulty":
 				if cursor != null:
 					var factor := size.y / 480.0
-					cursor.position.x = (size.x - 640.0 * factor) * 0.5 + (172.0 + sin(float(idle_counter << 8) * TAU / 4096.0) * 4.0) * factor
+					cursor.position.x = (size.x - 640.0 * factor) * 0.5 + ((184.0 if phase == "difficulty" else 172.0) + sin(float(idle_counter << 8) * TAU / 4096.0) * 4.0) * factor
 					idle_counter += 1
 		_apply_phase()
 func show_press_start() -> void:
@@ -168,7 +207,10 @@ func _apply_phase() -> void:
 	for button in buttons:
 		button.visible = phase == "menu"
 		button.focus_mode = Control.FOCUS_ALL if phase == "menu" else Control.FOCUS_NONE
-	if cursor != null: cursor.visible = phase == "menu"
+	for index in range(rows.size()):
+		rows[index].visible = phase == "difficulty" and index <= row_limit
+		rows[index].focus_mode = Control.FOCUS_ALL if rows[index].visible else Control.FOCUS_NONE
+	if cursor != null: cursor.visible = phase in ["menu", "difficulty"]
 func _gui_input(event: InputEvent) -> void:
 	if not visible: return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -179,6 +221,13 @@ func _gui_input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible: return
 	var start: bool = event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START
+	if phase == "difficulty":
+		if start: difficulty_selected.emit(DIFFICULTY_VALUES[row])
+		elif event.is_action_pressed("ui_cancel"):
+			phase = "menu"; _apply_phase(); _layout(); focus_first(); cancelled.emit()
+		else: return
+		get_viewport().set_input_as_handled()
+		return
 	if not start and not event.is_action_pressed("ui_accept"): return
 	if phase == "logo_hold": _finish_logo()
 	elif phase in ["press", "press_in"]: _open_menu()

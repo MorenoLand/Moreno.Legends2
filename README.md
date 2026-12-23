@@ -1,8 +1,8 @@
-# Cross-platform Mega Man Legends 2 port
+This is a port of Mega Man Legends 2 to Godot/Redot for Linux, Windows, macOS and WebAssembly, with mobile support as a possible additional target.
 
 > **Work in progress.** The game is not complete: expect missing areas, unfinished features and bugs.
 
-The goal is to port Mega Man Legends 2 to Godot/Redot for Linux, Windows, macOS and WebAssembly, with mobile support as a possible additional target. The client should extract its required assets from the user's disc files rather than distribute exported game data.
+The client should extract its required assets from the user's disc files rather than distribute exported game data.
 
 The current implementation loads thirteen ST0F areas and fifteen Flutter rooms from ST04–ST07. Flutter uses the original bareheaded player with normal hands and disables firing. Gameplay includes the original gauges, dungeon minimap, geometry collision and dungeon room transitions. The title menu uses the original logo, background, selection art and audio; the pause controls use the extracted menu frames and font. The full game and automatic client-side disc import are still in development.
 
@@ -15,20 +15,20 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 
 | Location | Stages | Areas | Original game code | Loads without errors | Known issues |
 | --- | --- | ---: | --- | --- | --- |
-| Debug area | ST00 | 2 | Port scripts only | Yes | - |
-| Sulphur-Bottom opening | ST02 | 2 | Port scripts only | Yes | - |
-| Flutter opening | ST03 | 4 | Port scripts only | Yes | - |
-| Flutter | ST04, ST05, ST06, ST07 | 15 | Port scripts only | Yes | Runner support exists (ST04–ST07 are in the runner stage list) but is switched off until it is tested in play; purchases and repairs are not verified |
-| Yosyonke City | ST08, ST09, ST0A, ST0B, ST0C, ST47 | 16 | Some stages | Yes | ST08 and ST0B stay on port scripts (landing, scene 0x27 do not run on the original code) |
+| Debug area | ST00 | 2 | Port scripts only | Yes | Not used by the game |
+| Sulphur-Bottom opening | ST02 | 2 | Port scripts only | Yes | Title opening; step lengths and camera compared with the original code |
+| Flutter opening | ST03 | 4 | Port scripts only | Yes | Not used by the game: no start of its scene found on the disc |
+| Flutter | ST04, ST05, ST06, ST07 | 15 | All stages | Yes | The shop, item development and diary menus and the flight are port code; the flight's movement compared tick by tick with the original |
+| Yosyonke City | ST08, ST09, ST0A, ST0B, ST0C, ST47 | 16 | All stages | Yes | - |
 | Calinca Tundra | ST0D, ST0E | 5 | All stages | Yes | - |
 | Abandoned Mine | ST0F | 13 | All stages | Yes | - |
-| Forbidden Island | ST10, ST11, ST1D | 6 | Some stages | Yes | - |
+| Forbidden Island | ST10, ST11, ST1D | 6 | All stages | Yes | - |
 | Manda Ruins | ST12, ST13, ST14 | 23 | All stages | Yes | - |
 | Nino Island | ST15, ST16, ST18, ST19 | 12 | All stages | Yes | - |
 | King Glydon | ST17 | 3 | All stages | Yes | - |
 | Ruminoa City | ST1A, ST1B | 7 | All stages | Yes | - |
 | Forbidden Island / Sulphur-Bottom scenes | ST1C | 6 | All stages | Yes | - |
-| Flutter fire | ST1E | 3 | Port scripts only | Yes | - |
+| Flutter fire | ST1E | 3 | All stages | Yes | - |
 | Glyde's Base | ST1F, ST30, ST31 | 9 | All stages | Yes | - |
 | Kito Village | ST20 | 2 | All stages | Yes | - |
 | Calbania Plains | ST21, ST22, ST23 | 3 | All stages | Yes | - |
@@ -40,14 +40,14 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Pokte Mayor's Home | ST32 | 1 | All stages | Yes | - |
 | Nino Ruins | ST35, ST36, ST37, ST38 | 49 | All stages | Yes | - |
 | Flutter new-game scene | ST39 | 2 | All stages | Yes | - |
-| Sulphur-Bottom / Forbidden Island scenes | ST3A | 4 | Port scripts only | Yes | - |
-| Sulphur-Bottom | ST3D, ST3E, ST3F, ST4B | 19 | Some stages | Yes | - |
+| Sulphur-Bottom / Forbidden Island scenes | ST3A | 4 | All stages | Yes | - |
+| Sulphur-Bottom | ST3D, ST3E, ST3F, ST4B | 19 | All stages | Yes | The shop menu in ST3F is port code |
 | Elysium | ST40 | 14 | All stages | Yes | - |
 | Defense Area | ST41, ST42 | 31 | All stages | Yes | - |
 | Mother Zone | ST43, ST44, ST45, ST4C, ST58, ST5C | 27 | All stages | Yes | - |
 | Nino Island / Flutter scenes | ST46 | 3 | All stages | Yes | - |
 | Saul Kada Desert | ST48 | 2 | All stages | Yes | - |
-| Flutter / Dropship scenes | ST49 | 4 | Port scripts only | Yes | - |
+| Flutter / Dropship scenes | ST49 | 4 | All stages | Yes | - |
 | Tutorial | ST4A | 7 | All stages | Yes | - |
 | Guild Ruins | ST4D | 9 | All stages | Yes | - |
 | Pokte Caverns | ST4E, ST51 | 13 | All stages | Yes | - |
@@ -55,30 +55,23 @@ Work in progress. The table is generated from `docs/regression_sweep.md` (headle
 | Kimotoma Caverns | ST50 | 11 | All stages | Yes | - |
 | Sera / Master scenes | ST52 | 5 | All stages | Yes | - |
 | Calinca Tundra scenes | ST53 | 3 | All stages | Yes | - |
-| Rocket launch ending | ST54 | 3 | All stages | Yes | Ending music (XA) not verified in a full run |
+| Rocket launch ending | ST54 | 3 | All stages | Yes | - |
 | License Test Ruins | ST55 | 7 | All stages | Yes | - |
 | Master's Room | ST56 | 1 | All stages | Yes | - |
-| Game credits | ST57 | 1 | All stages | Yes | Credits music is not played; the page clock is inferred (see docs/progression.md) |
+| Game credits | ST57 | 1 | All stages | Yes | - |
 | Manda Circuit | ST59 | 1 | All stages | Yes | - |
 | Calinca Circuit | ST5A | 1 | All stages | Yes | - |
 | Saul Kada Circuit | ST5B | 1 | All stages | Yes | - |
 
 ### Open bugs
 
-- Manda Ruins: frog enemies reported passing through walls; not reproduced yet.
-- Pokte Caverns (ST4E): barrier in area 4 and the route from area 4 to 9 are unverified.
-- Flutter fire mission (ST1E): doors between rooms need verification.
-- Tutorial: walking through the first-room door is unconfirmed after the door fix.
-- Native town NPC collision boxes are about 3 cm off.
-- Some achievements are not wired to their triggers.
-- Roll's behaviour at the Flutter landing has not been compared with the original.
-- Web build: single-thread only for now (no worker thread), so heavy scenes run slower than on desktop.
+- Web build: the default export is single-threaded, so heavy scenes run slower than on desktop. `export_web.py --threads` builds with worker threads and needs a cross-origin isolated server.
 
 ## Running and building
 
-Open this folder with Redot 26.2 and run `scenes/main.tscn`. WASD navigates menus and runs relative to the camera during gameplay; hold Shift to walk, mouse movement or Q/E orbits it, Space jumps, left mouse fires, right mouse holds shoulder aim, Tab (or the right trigger) holds lock-on, R interacts or grabs/throws, F kicks, O respawns, Ctrl releases the mouse, and Esc opens the pause controls. During any cutscene (story scenes, the opening, original-code scenes, the Flutter map's launch and landing) hold Left Shift to fast-forward (x4), hold Left Ctrl to rewind and press P to pause; the Input Map actions are `cutscene_fast`, `cutscene_rewind` and `cutscene_pause`, and a small indicator shows the mode in the top right corner. Mouse4 remains an alternate for grabbing/throwing; grabbing, throwing, and kicking are disabled in safe rooms. Aiming reduces movement speed and limits how quickly Mega Man turns; camera and shots collide with level geometry.
+Open this folder with Redot 26.2 and run `scenes/main.tscn`. WASD navigates menus and runs relative to the camera during gameplay; hold Shift to walk, mouse movement or Q/E orbits it, Space jumps, left mouse fires, right mouse holds shoulder aim, Tab (or the right trigger) holds lock-on, R interacts or grabs/throws, F kicks, O respawns, Ctrl releases the mouse, and Esc opens the pause controls. During any cutscene (story scenes, the opening, original-code scenes, the Flutter map's landing) hold Left Shift to fast-forward (x4), hold Left Ctrl to rewind and press P to pause; the Input Map actions are `cutscene_fast`, `cutscene_rewind` and `cutscene_pause`, and a small indicator shows the mode in the top right corner. Mouse4 remains an alternate for grabbing/throwing; grabbing, throwing, and kicking are disabled in safe rooms. Aiming reduces movement speed and limits how quickly Mega Man turns; camera and shots collide with level geometry.
 
-Requirements: Python 3.13+, FFmpeg on `PATH`, FluidSynth (downloaded automatically on Windows; install `libfluidsynth` on Linux/macOS) and your own PAL SLES-03556 disc image as BIN/CUE. `unicorn` and `capstone` are installed automatically into `build/pydeps`. Then run `python tools/assets.py "<path-to-disc.cue>"` from this folder. This extracts every ISO file and exports every stage archive, model archive, player variant, texture upload, sound bank, sequence, XA archive and STR movie, plus the runtime's menus, HUD, player, routes and cutscene data into `assets/` (about 4 GB). Generated game assets, disc data and local dependencies are ignored by Git.
+Requirements: Python 3.13+, FFmpeg on `PATH` and your own PAL SLES-03556 disc image as BIN/CUE. `unicorn`, `capstone` and `numpy` are installed automatically into `build/pydeps`. Then run `python tools/assets.py "<path-to-disc.cue>"` from this folder. This extracts every ISO file and exports every stage archive, model archive, player variant, texture upload, sound bank, sequence, XA archive and STR movie, plus the runtime's menus, HUD, player, routes and cutscene data into `assets/` (about 4 GB). Generated game assets, disc data and local dependencies are ignored by Git.
 
 Existing output files are never replaced unless you ask: `--overwrite` replaces everything and `--overwrite-only PATTERN` (repeatable glob relative to this folder, such as `assets/dialogue/*` or `assets/levels/ST10/**`) replaces only matching files. `--only world|models|textures|ui|audio|cinematics|media` and `--stage STxx` (both repeatable) process a subset, and `python tools/assets.py --help` lists the groups. `build/asset_coverage.json` records source hashes, exported assets and unresolved decoders; errors return a nonzero exit status. Requirements, every flag, output locations, importing into Redot, web export and troubleshooting are in [docs/tools.md](docs/tools.md). Extracted content does not imply that every stage's gameplay scripts and actor bindings are implemented.
 
@@ -88,4 +81,4 @@ The player contains the original mesh, palettes, skeleton and recovered control 
 
 Settings, achievement unlocks, saves and the asset cache are stored in the user data folder `MorenoLand/Legends`. Achievement set and badges by Searo (RetroAchievements), used with permission.
 
-Runtime code uses GDScript and the Compatibility renderer. The Web export preset includes asset manifests and disables threads; browser mouse capture begins on a canvas click. Native gameplay has been exercised; a browser export has not been verified.
+Runtime code uses GDScript and the Compatibility renderer. The Web export presets include asset manifests and come single-threaded (`Web`) or multi-threaded (`Web Threads`); browser mouse capture begins on a canvas click.

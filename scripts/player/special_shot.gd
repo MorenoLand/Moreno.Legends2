@@ -61,6 +61,10 @@ func _physics_process(delta: float) -> void:
 	while elapsed >= TICK: elapsed -= TICK; _tick()
 func _tick() -> void:
 	if player.infinite_energy: tank = int(data["tank"]["capacity"]); reserve = reserve_limit()
+	if player.hazards.jammed() and player.active_special() == weapon and reserve_limit() < INFINITE:
+		var drain := 2 * int(data["tank"]["refillPerTick"])
+		if reserve > 0: reserve = maxi(reserve - drain, 0)
+		else: tank = maxi(tank - drain, 0)
 	if player.special_action != "shot":
 		var step := mini(mini(int(data["tank"]["refillPerTick"]), int(data["tank"]["capacity"]) - tank), reserve)
 		tank += step

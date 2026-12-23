@@ -25,6 +25,7 @@ var program_index := 0
 var operation_started := false
 var operation_tick := 0
 var message_busy := false
+var menu_open := false
 var message_failed := false
 var finishing := false
 var running := false
@@ -196,8 +197,10 @@ func run() -> bool:
 	if callbacks.has("xa") and not initial.has("init_ops"):
 		var audio_path := directory.path_join("audio/manifest.json")
 		if not FileAccess.file_exists(audio_path): _restore(); return false
-		var audio: Variant = JSON.parse_string(FileAccess.get_file_as_string(audio_path))
-		if not audio is Dictionary or int(audio.get("id", -1)) != int(callbacks["xa"]["descriptor_index"]): _restore(); return false
+		var audio_manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(audio_path)); var audio := {}
+		for entry: Dictionary in audio_manifest.get("entries", []) if audio_manifest is Dictionary else []:
+			if int(entry["id"]) == int(callbacks["xa"]["descriptor_index"]): audio = entry
+		if audio.is_empty(): _restore(); return false
 		if not await AssetStore.ensure_voice(audio): _restore(); return false
 		var stream: AudioStream = await host.audio._load_stream(str(audio["file"]))
 		if stream != null: xa = AudioStreamPlayer.new(); xa.stream = stream; xa.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; add_child(xa); xa.play(); xa_id = int(callbacks["xa"]["descriptor_index"]); xa_started = 0
@@ -598,9 +601,9 @@ func _fade_hold(code: int) -> void:
 	await host.transition_overlay.hold_wipe(code)
 	fade_busy = false
 func _development_menu() -> void:
-	message_busy = true
+	message_busy = true; menu_open = true
 	await preload("res://scripts/ui/menus/development_menu.gd").open(host)
-	message_busy = false
+	message_busy = false; menu_open = false
 func _fade(code: int, wait := true) -> void:
 	fade_busy = wait; faded = true
 	await host.transition_overlay.request(code)
@@ -726,7 +729,7 @@ func _floor_follow(node: Node3D, reference: float, bounds: Array) -> void:
 	var origin := Vector3(node.global_position.x, reference, node.global_position.z); var hit: Dictionary = preload("res://scripts/world/actors/native_actor_motion.gd").ray(node, origin + Vector3.UP * (-float(bounds[2]) / 256.0 + 0.125), Vector3(origin.x, minf(host.bounds.position.y, origin.y) - 0.125, origin.z))
 	if not hit.is_empty() and (hit["normal"] as Vector3).y > 0.0: node.global_position.y = (hit["position"] as Vector3).y
 func _unhandled_input(event: InputEvent) -> void:
-	if not running or finishing or not event.is_action_pressed("ui_cancel"): return
+	if not running or finishing or menu_open or not event.is_action_pressed("ui_cancel"): return
 	get_viewport().set_input_as_handled()
 	if not skip_locked: skip_requested = true; _skip_scene()
 func _skip_scene() -> void:
@@ -795,7 +798,7 @@ func playback_resync() -> void:
 	var id := xa_id; var entry: Dictionary = xa_entries[id]
 	var stream: AudioStream = xa_streams[id] if xa_streams.has(id) else await host.audio._load_stream(str(entry["file"]))
 	if stream == null or not running or id != xa_id: return
-	var position := float(total_tick - xa_started) / playback_hz()
+	var position := float(total_tick - xa_started) / (playback_hz() * Engine.time_scale)
 	if not is_instance_valid(xa): xa = AudioStreamPlayer.new(); xa.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; add_child(xa)
 	if stream.get_length() > 0.0 and position >= stream.get_length(): xa.stop(); return
 	xa.stream = stream; xa.volume_db = xa_db; xa.play(position)
@@ -855,7 +858,7 @@ func _keyframe() -> void:
 		"player": [host.player.global_position, model.rotation, model.visible, player_clock.capture(), _frames(model), host.player.special_usable, Playback.pose(player_pose) if is_instance_valid(player_pose) else []],
 		"camera": [Playback.pose(camera), camera.get_meta("native_depth_cue_mode") if camera.has_meta("native_depth_cue_mode") else null, camera.get_meta("native_sky_gradient") if camera.has_meta("native_sky_gradient") else null],
 		"backdrop": [backdrop.visible, backdrop.offset, backdrop.velocity] if backdrop != null else [], "xa_db": xa.volume_db if is_instance_valid(xa) else 0.0,
-		"covered": overlay.is_covered(), "additive": overlay.effect != null and bool(overlay.effect.get_shader_parameter("additive"))}
+		"covered": overlay.is_covered(), "additive": overlay.effect != null and overlay.effect.get_shader_parameter("additive") == true}
 	if not keyframes.is_empty() and _tick_of(keyframes.back()) == total_tick: keyframes.pop_back()
 	keyframes.append(frame)
 	if keyframes.size() > KEYFRAMES: keyframes.pop_front()
