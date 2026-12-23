@@ -26,7 +26,7 @@ const JOINT_MASK := 0xCC
 const JOINT_POOL := 0x8009C940
 const JOINT_STRIDE := 0xB0
 const JOINT_POSITION := 0x80
-## Effect objects draw the model whose header is at +0x94 (GAME 0x80025540): the matrix is RotMatrix (SLES 0x80060824) of the angles at +0x28, +0x2A and +0x2C with its columns scaled by the halfwords at +0xB0, +0xB2 and +0xB4 (4096 is one).
+## Effect objects draw the model whose header is at +0x94 (GAME 0x80025540): the matrix is RotMatrix (SLES 0x80060824) of the angles at +0x28, +0x2A and +0x2C with its columns scaled by the halfwords at +0xB0, +0xB2 and +0xB4 (4096 is one for the raw vertices, 512 for the exported models, which are the vertices / 2048).
 const HEADER := 0x94
 const ANGLES := 0x28
 const SCALE := 0xB0
@@ -301,8 +301,8 @@ func _orient() -> void:
 	for index in 9:
 		m.append(float(machine.s16(SCRATCH + 8 + 2 * index)) / 4096.0)
 	basis = Basis(Vector3(m[0], m[3], -m[6]), Vector3(m[1], m[4], -m[7]), Vector3(-m[2], -m[5], m[8]))
-	var factor := Vector3(machine.s16(address + SCALE), machine.s16(address + SCALE + 2), machine.s16(address + SCALE + 4)) / 4096.0
-	model.scale = base_scale * (factor if factor.x != 0.0 and factor.y != 0.0 and factor.z != 0.0 else Vector3.ONE)
+	var factor := Vector3(machine.s16(address + SCALE), machine.s16(address + SCALE + 2), machine.s16(address + SCALE + 4)) / 512.0
+	model.scale = factor if factor.x != 0.0 and factor.y != 0.0 and factor.z != 0.0 else base_scale
 
 
 func animate() -> void:
