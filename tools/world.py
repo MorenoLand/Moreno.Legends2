@@ -2238,7 +2238,7 @@ def export_quiz(dat_dir=None, output_dir=None):
 	count = struct.unpack_from("<H", overlay, at(QUIZ_BASE))[0] // 2; offsets = struct.unpack_from("<%dH" % count, overlay, at(QUIZ_BASE)); patched = bytearray(2 * count); positions = []
 	for index in range(count):
 		start = at(QUIZ_BASE) + offsets[index]; end = at(QUIZ_BASE) + (offsets[index + 1] if index + 1 < count else offsets[index] + 400); raw = bytes(overlay[start:end]); layout = raw.find(bytes((0xFB, 6)))
-		if layout >= 0: raw = raw[:layout + 8] + bytes((0xFB, 5, 1, 8)) + raw[layout + 8:]
+		raw = raw[:layout + 8] + bytes((0xFB, 5, 1, 8)) + raw[layout + 8:] if layout >= 0 else raw[:2] + bytes((0xFF,))
 		positions.append(len(patched)); patched += raw
 	for index in range(count): struct.pack_into("<H", patched, index * 2, positions[index])
 	messages = ui.record_native_message_paths(ui.native_text_messages(bytes(patched), 0, len(patched), count))
