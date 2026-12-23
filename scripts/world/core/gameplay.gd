@@ -725,7 +725,7 @@ func play_voice(stage: String, id: int) -> void:
 	voice.stream = stream; voice.play()
 func _update_nearest_map_interaction() -> void:
 	nearest_map_interaction = {}
-	if loading or areas.is_empty() or player.health < 0 or not player.special_action.is_empty() or not player.hurt_phase.is_empty() or not player.interaction_role.is_empty(): return
+	if loading or bool(dialogue_box.get("active")) or areas.is_empty() or player.health < 0 or not player.special_action.is_empty() or not player.hurt_phase.is_empty() or not player.interaction_role.is_empty(): return
 	var stage := manifest_path.get_base_dir().get_file(); var area := int(areas[area_picker.selected]["index"])
 	if not map_interaction_cache.has(stage):
 		var path := "res://assets/levels/%s/doors.json" % stage; var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null; map_interaction_cache[stage] = value.get("map_interactions", []) if value is Dictionary else []
