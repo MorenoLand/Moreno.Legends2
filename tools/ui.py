@@ -462,7 +462,7 @@ def native_item_text(code):
 	while executable[cursor] != 0xFF and executable[cursor:cursor + 2] != b"\xFB\x1F": cursor += 1
 	return decode_native_text(executable[start:cursor])
 def native_program_trace(data, payload_offset, payload_size, message_offset, entry_offsets):
-	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; text_mode = False; runs = []; commands = []; unresolved = []; status = "bank_end"
+	lengths = {0x05: 4, 0x06: 8, 0x08: 4, 0x0A: 3, 0x0C: 2, 0x1A: 6, 0x22: 3, 0x09: 3, 0x0E: 3, 0x0F: 3, 0x10: 3, 0x11: 3, 0x15: 13, 0x16: 6, 0x18: 2, 0x19: 4, 0x1D: 2, 0x21: 3, 0x24: 2, 0x26: 4, 0x27: 4, 0x28: 6, 0x29: 3, 0x2A: 7, 0x2B: 2, 0x2C: 3, 0x30: 3, 0x31: 2, 0x33: 3, 0x37: 7, 0x38: 3, 0x39: 3, 0x3E: 4, 0x3F: 5}; cursor = message_offset + 2; runs = []; commands = []; unresolved = []; status = "bank_end"
 	lengths.update({0x07: 4, 0x0B: 2, 0x23: 3, 0x48: 3, 0x49: 3, 0x4A: 3, 0x4B: 3, 0x13: 4, 0x1B: 2, 0x1C: 2, 0x12: 4, 0x20: 4, 0x2E: 3, 0x3C: 14, 0x3D: 2, 0x40: 4, 0x41: 5, 0x42: 9, 0x47: 6, 0x04: 4, 0x34: 4, 0x35: 4})
 	for _ in range(2048):
 		if cursor >= payload_size: break
@@ -476,8 +476,7 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 			end = cursor
 			while end < payload_size and data[payload_offset + end] not in (0xFB, 0xFD, 0xFE, 0xFF): end += 1
 			raw = data[payload_offset + cursor:payload_offset + end]
-			if text_mode:
-				runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": raw.hex(), "text": decode_native_text(raw)})
+			runs.append({"file_offset": payload_offset + cursor, "relative_offset": cursor, "raw_hex": raw.hex(), "text": decode_native_text(raw)})
 			cursor = end; continue
 		if cursor + 1 >= payload_size: status = "truncated_opcode"; break
 		opcode = data[payload_offset + cursor + 1]
@@ -488,7 +487,7 @@ def native_program_trace(data, payload_offset, payload_size, message_offset, ent
 		if opcode == 0x13 and cursor + 4 <= payload_size: length += data[payload_offset + cursor + 3]
 		if cursor + length > payload_size: status = f"truncated_0x{opcode:02X}"; break
 		args = data[payload_offset + cursor + 2:payload_offset + cursor + length]; command = {"opcode": f"0x{opcode:02X}", "file_offset": payload_offset + cursor, "raw_arguments_hex": args.hex(), "arguments": list(args), "native_length": length, "handler": native_message_handler(opcode), "dispatch_table": "0x8006B61C"}
-		if opcode == 0x05: text_mode = True; command.update(header=data[payload_offset + cursor:payload_offset + cursor + length].hex(), effect="open_text_run")
+		if opcode == 0x05: command.update(header=data[payload_offset + cursor:payload_offset + cursor + length].hex(), effect="open_text_run")
 		elif opcode == 0x06:
 			x, y, width, lines, wide_lines = (args[0] << 8) | args[1], (args[2] << 8) | args[3], args[4], args[5] & 15, args[5] >> 4; command.update(effect="window_layout", text_origin=[x, y], glyph_origin=[x, y + 3], width_units=width, line_count=lines, wide_line_count=wide_lines, body_rect=[x - 7, y - 3, width * 2 + 3, lines * 16 + 7], body_rect_mixed_font=[x - 7, y - 3, width * 2 + 3, lines * 16 + wide_lines * 3 + 7], line_height=16, font_size=12, source="SLES0x8004C3B0..4C4D4; mixed font branch reads8009C832;494B4..495A4 and4BD18 normal glyph origin adds3 to textY")
 		elif opcode == 0x3C: command.update(effect="stage_request", destination_stage="ST%02X" % args[0], destination_area=args[1], destination_transform_raw=[struct.unpack(">h", bytes(args[2:4]))[0], struct.unpack(">h", bytes(args[4:6]))[0], struct.unpack(">h", bytes(args[6:8]))[0], struct.unpack(">H", bytes(args[8:10]))[0]], native_exit_fade=args[10], native_entry_fade=args[11], source="SLES0x8004E528..4E69C fills request block 0x80078D08 (type 2): +4 stage, +5 area, +0x10..+0x16 x/y/z/yaw, +0x18 arrival fade; SLES0x8001392C(args[10], 0) starts the exit fade; advances 14")
