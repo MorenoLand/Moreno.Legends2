@@ -1690,7 +1690,7 @@ func playback_resync() -> void:
 	await gameplay.play_voice(stage, id)
 	var voice: AudioStreamPlayer = gameplay.voice
 	if id != voice_id or not is_instance_valid(voice) or voice.stream == null: return
-	var position := float(session.frame_count - voice_start) / NATIVE_HZ
+	var position := float(session.frame_count - voice_start) / (NATIVE_HZ * Engine.time_scale)
 	if position >= voice.stream.get_length(): voice.stop()
 	else: voice.seek(position)
 func _quiet() -> bool:

@@ -104,6 +104,7 @@ func adopt_music(state: Dictionary) -> void:
 	var key := str(state.get("key", ""))
 	# A stage load reloads the SPU banks; cue 0xFF (0x8001D7C4) starts no sequence, so the previous stage's music does not carry over.
 	if requested_music_cue == 255: return
+	if requested_music_cue >= 0 and (not state.get("fade", {}).is_empty() or not bool(state.get("playing", false))): return  # a fade ends with the stage it began in; the new one has started its own tune
 	if requested_music_cue >= 0 and key != "0x%04X" % requested_music_cue: return
 	if requested_music_cue >= 0 and requested_music_cue != 255 and not requested_music_signature.is_empty() and requested_music_signature != str(state.get("signature", "")): return
 	music.stream = state["stream"]
@@ -165,7 +166,8 @@ func _load_stream(path: String) -> AudioStream:
 		await get_tree().process_frame
 		status = ResourceLoader.load_threaded_get_status(path)
 	return ResourceLoader.load_threaded_get(path) as AudioStream if status == ResourceLoader.THREAD_LOAD_LOADED else null
-func _request_music(cue: int) -> void:
+## `again` marks a request of the original itself (a play command or an area start, SLES 0x8001BC4C, 0x8001AB80): while the same tune fades out it starts anew at full volume (0x8001E094, 0x80020E38). A mere re-check of the area's rule leaves the fade alone.
+func _request_music(cue: int, again := false) -> void:
 	if cue == 255: requested_music_cue = cue; return
 	requested_music_cue = cue
 	requested_music_signature = ""
@@ -176,7 +178,7 @@ func _request_music(cue: int) -> void:
 	var entry: Dictionary = audio_catalog.get("music_variants", {}).get(stage, {}).get(key, audio_catalog.get("music", {}).get(key, manifest.get("music", {}).get(key, {})))
 	if entry.is_empty(): return
 	requested_music_signature = str(entry.get("bank_sequence_signature", entry.get("file", "")))
-	if music != null and music.playing and music.stream != null and music_key == key and music_signature == requested_music_signature: return
+	if music != null and music.playing and music.stream != null and music_key == key and music_signature == requested_music_signature and (not again or sequence_fade.is_empty()): return
 	var owner := str(entry.get("owner_stage", stage))
 	if not await AssetStore.ensure_group("audio-" + owner) or request != music_request: return
 	var path := _entry_path(entry)
@@ -240,7 +242,7 @@ func _effect(node: AudioStreamPlayer3D, role: String) -> void:
 	var source: Dictionary = manifest["effects"][key]; var strength := int(source.get("voice_volume", 0)); var level := float(strength if mono else strength * 10812 / 16383) / 16384.0
 	target.volume_db = linear_to_db(level) + float(entry.get("volume_db", 0)) - float(source.get("volume_db", 0)) if level > 0.0 else -80.0; target.play()
 func set_stage(value: String, target_area: int = 0, context: Dictionary = {}) -> bool:
-	var changed_stage := stage != value.to_upper()
+	var changed_stage := stage != value.to_upper(); var entered := changed_stage or area != target_area
 	stage = value.to_upper(); area = target_area
 	if not context.is_empty(): native_context = context.duplicate(true)
 	zone_request += 1
@@ -262,10 +264,10 @@ func set_stage(value: String, target_area: int = 0, context: Dictionary = {}) ->
 		if int(effects[key].get("physical_bank", 0)) in zone.get("loaded_effect_slots", []): effects.erase(key)
 	for key in zone.get("effects", {}): effects[key] = zone["effects"][key]
 	manifest["effects"] = effects
-	set_area(area)
+	set_area(area, entered)
 	return true
-func set_area(value: int) -> void:
-	area = value
+func set_area(value: int, entered := false) -> void:
+	entered = entered or area != value; area = value
 	if hold_music: return
 	var entry: Dictionary = audio_catalog.get("zones", {}).get(stage, {})
 	var variant := int(native_context.get("native_save_byte14", 0))
@@ -276,7 +278,16 @@ func set_area(value: int) -> void:
 		var matches := true
 		for flag in rule.get("flags", {}):
 			if bool(flags.get(int(flag), flags.get(str(flag), false))) != bool(rule["flags"][flag]): matches = false; break
-		if matches: _request_music(int(rule["cue"])); return
+		if matches: _request_music(_picked_cue(entry, variant) if int(rule["cue"]) == 255 and bool(native_context.get("location_picked", false)) else int(rule["cue"]), entered); return
+## The location picker reaches areas before the story does. The original has no music for those steps (0xFF), so they get the area's first later one; a silent step the story really visits (the last one, or one that waits for a flag) stays silent.
+func _picked_cue(entry: Dictionary, variant: int) -> int:
+	var rules: Array = entry.get("music_rules", []).filter(func(rule: Dictionary) -> bool: return int(rule["area"]) == area); var later: Dictionary = {}
+	var last := rules.filter(func(rule: Dictionary) -> bool: return int(rule["cue"]) == 255).reduce(func(most: int, rule: Dictionary) -> int: return maxi(most, int(rule["native_save_byte14"][1])), -1) as int
+	for rule: Dictionary in rules:
+		if int(rule["cue"]) == 255: continue
+		if variant >= int(rule["native_save_byte14"][0]) and variant <= int(rule["native_save_byte14"][1]): return 255
+		if int(rule["native_save_byte14"][0]) > variant and (later.is_empty() or int(rule["native_save_byte14"][0]) < int(later["native_save_byte14"][0])): later = rule
+	return 255 if later.is_empty() or variant >= last else int(later["cue"])
 func _reverb_enabled() -> bool:
 	var profile: Dictionary = manifest.get("reverb", {}).get("stages", {}).get(stage, {})
 	return bool(profile.get("areas", {}).get(str(area), profile.get("area_default", profile.get("enabled", false))))
@@ -304,7 +315,7 @@ func play_at(sound_id: int, point: Vector3) -> void:
 	_voice_request(sound_id, point, 2)
 func _voice_request(sound_id: int, point: Vector3, mode: int, looped := false) -> void:
 	var key := _cue_key(sound_id)
-	if _cue_music(sound_id): _request_music(sound_id); return
+	if _cue_music(sound_id): _request_music(sound_id, true); return
 	if not await _prepare_effect(key): return
 	if looped and not loop_wanted.get(sound_id, false): return
 	if mode == 2 and not is_instance_valid(listener): return

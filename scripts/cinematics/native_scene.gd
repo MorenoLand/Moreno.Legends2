@@ -798,7 +798,7 @@ func playback_resync() -> void:
 	var id := xa_id; var entry: Dictionary = xa_entries[id]
 	var stream: AudioStream = xa_streams[id] if xa_streams.has(id) else await host.audio._load_stream(str(entry["file"]))
 	if stream == null or not running or id != xa_id: return
-	var position := float(total_tick - xa_started) / playback_hz()
+	var position := float(total_tick - xa_started) / (playback_hz() * Engine.time_scale)
 	if not is_instance_valid(xa): xa = AudioStreamPlayer.new(); xa.bus = "SFX" if AudioServer.get_bus_index("SFX") >= 0 else "Master"; add_child(xa)
 	if stream.get_length() > 0.0 and position >= stream.get_length(): xa.stop(); return
 	xa.stream = stream; xa.volume_db = xa_db; xa.play(position)

@@ -108,7 +108,7 @@ func _process(delta: float) -> void:
 	if not running or Playback.speed <= 0: return
 	if audio.playing:
 		var position := audio.get_playback_position() + AudioServer.get_time_since_last_mix()
-		accumulator += maxf(0.0, position - xa_clock) * 25.0; xa_clock = maxf(xa_clock, position)
+		accumulator += maxf(0.0, position - xa_clock) * 25.0 * Engine.time_scale; xa_clock = maxf(xa_clock, position)
 	else: accumulator += delta * 25.0 * float(Playback.speed)
 	var generation := xa_generation; var steps := 0
 	while accumulator >= 1.0 and running and (Playback.speed <= 1 or steps < Playback.MAX_STEPS):
@@ -435,7 +435,7 @@ func playback_back(count: int) -> int:
 	return stepped
 func playback_resync() -> void:
 	var stream: AudioStream = audio_streams.get(xa_key)
-	var position := float(total_tick - xa_start) / 25.0
+	var position := float(total_tick - xa_start) / (25.0 * Engine.time_scale)
 	if stream == null or stream.get_length() > 0.0 and position >= stream.get_length(): audio.stop(); return
 	audio.stream = stream; audio.volume_db = linear_to_db(maxf(float(xa_volume) / 127.0, 0.0001)); audio.play(position); xa_clock = position; accumulator = 0.0; xa_generation += 1; xa_pending = false
 func _keyframe() -> void:

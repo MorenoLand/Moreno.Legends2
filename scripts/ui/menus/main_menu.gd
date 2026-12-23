@@ -21,6 +21,8 @@ var circle: Control
 var handover: Dictionary = {}
 ## Game block +0x1C (0x8009C804): the highest difficulty a finished game reached; it decides the title's difficulty rows.
 var clear_difficulty := 0
+## The original runs without interlace (SLES 0x80063C8C, 0x800619FC): 314 lines of 3406 cycles of the 53.2224 MHz PAL video clock are 49.76 pictures a second, two of them one tick. Every clock of the port counts 25 ticks a second of game time; sound plays in real time.
+const PAL_CLOCK := 53222400.0 / (3406.0 * 314.0) / 50.0
 ## New-game flags of the player initialiser per difficulty (GAME 0x800C36DC..0x800C3774): the license, the Easy accessory pack and 0x225.
 const DIFFICULTY_FLAGS := {0: [0x3D8, 0x3B3], 1: [0x3D7], 3: [0x3D5, 0x225], 4: [0x3D4]}
 signal handover_committed
@@ -47,6 +49,7 @@ var flutter_fly_anytime := false
 var error_dialogue: Control
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	Engine.time_scale = PAL_CLOCK
 	get_tree().auto_accept_quit = false
 	session_loading = true
 	preload("res://scripts/runner/mips_machine.gd").warm("res://assets/runner/engine.gd")
@@ -579,6 +582,7 @@ func _game_over() -> void:
 func _load_location(stage: String, area: int) -> void:
 	var carried: Dictionary = gameplay.carry_state() if is_instance_valid(gameplay) else {}
 	var context: Dictionary = gameplay.native_context.duplicate(true) if is_instance_valid(gameplay) else {}
+	context["location_picked"] = true
 	var parked: Dictionary = gameplay.parked_location.duplicate(true) if is_instance_valid(gameplay) else {}
 	await _start_session({}, stage, area, context, false, parked, carried)
 func _stage_transition(route: Dictionary) -> void:

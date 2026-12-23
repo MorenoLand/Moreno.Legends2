@@ -215,7 +215,7 @@ func _tick_stream() -> void:
 	if not hle.bridge.stream_active:
 		return
 	var stream: Dictionary = manifest["stages"][stage]["stream"]
-	var playing := int(float(frame_count - stream_start) / 25.0 / float(stream["chunk_seconds"]))
+	var playing := int(float(frame_count - stream_start) / (25.0 * Engine.time_scale) / float(stream["chunk_seconds"]))
 	machine.put32(STREAM_CLOCK, mini(playing + STREAM_LEAD, int(stream["chunks"]) - 1))
 	hle.bridge.stream_active = playing < int(stream["chunks"])
 
