@@ -62,6 +62,7 @@ func configure(gameplay: Node, target: Node3D, entry: Dictionary, profile: Dicti
 	actor.set_meta("native_interaction", {"stage": stage, "actor_class": 0x19, "actor_callback": str(profile["source"]["pad_callback"]).get_slice(" ", 0).trim_prefix(stage + "T"), "bank_id": data["bank_id"], "message_index": int(lift["message_index"]), "message_call": data["message_call"], "request_kind": 0, "target_flags60": int(data["target_flags60"]), "target_descriptor_raw": descriptors[selected], "target_descriptor_source": data["target_descriptor_source"], "target_criteria": data["target_criteria"]})
 	actor.set_meta("native_item_controller", self); actor.set_meta("native_interaction_label", "Use"); actor.add_to_group("native_interaction_targets"); actor.add_to_group("native_mine_lifts")
 	if actor.get_node_or_null("NativeLiftPlatform") == null:
+		preload("res://scripts/world/core/native_coplanar_overlays.gd").raise(actor)
 		var bounds: Array = data["hitbox_raw"]; var minimum := Vector3(-float(bounds[1]), -float(bounds[3]), float(bounds[4])) / 256.0; var maximum := Vector3(-float(bounds[0]), -float(bounds[2]), float(bounds[5])) / 256.0
 		var body := AnimatableBody3D.new(); body.name = "NativeLiftPlatform"; body.collision_layer = 1; body.collision_mask = 0; body.sync_to_physics = false; body.scale = Vector3.ONE / actor.scale
 		var shape := CollisionShape3D.new(); var box := BoxShape3D.new(); box.size = maximum - minimum; shape.shape = box; shape.position = (minimum + maximum) * 0.5; body.add_child(shape); actor.add_child(body)
@@ -84,7 +85,8 @@ func _physics_process(_delta: float) -> void:
 func ride_scene() -> void:
 	riding = true; var player: CharacterBody3D = host.player; var first: Dictionary = ride["first_frame"]; var origin := actor.global_position; var direction := -1.0 if int(lift["direction"]) != 0 else 1.0
 	player.velocity = Vector3.ZERO; player.player_model.rotation.y = -float((int(lift["yaw_raw"]) + int(first["yaw_offset_raw"])) & 4095) * TAU / 4096.0; player._play_animation("idle"); player.global_position = Vector3(origin.x, origin.y - float(first["player_height_raw"]) / 256.0, origin.z)
-	if not host.streaming_rooms or host.room_stream.has_room(stage, int(lift["area"])): player.set_camera_shot(_shot(origin))
+	var follow := false
+	if not host.streaming_rooms or host.room_stream.has_room(stage, int(lift["area"])): _follow_camera(); follow = true
 	var frame := 0; var speed := 0; var elapsed := 0.0; var rate := float(ride["tick_hz"]); var period := int(ride["motor_sound_period_by_tick_mode"]["default"])
 	covered = false
 	while not covered and is_instance_valid(actor):
@@ -93,16 +95,16 @@ func ride_scene() -> void:
 			elapsed -= 1.0; frame += 1
 			if frame == int(ride["fade_frame"]): _cover()
 			speed = mini(speed + int(ride["acceleration_raw"]), int(ride["maximum_speed_raw"]))
-			var step := Vector3(0.0, direction * float(speed) / 256.0, 0.0); player.global_position += step; actor.global_position += step
+			var step := Vector3(0.0, direction * float(speed) / float(ride["speed_scale"]) / 256.0, 0.0); player.global_position += step; actor.global_position += step
+			if follow: _follow_camera()
 			if frame - 1 < int(ride["motor_sound_frames"]) and (frame - 1) % period == 0: host.audio.play_at(int(ride["motor_sound"]), actor.global_position)
 	if is_instance_valid(actor): actor.global_position = origin
-	riding = false
-func _shot(origin: Vector3) -> Vector3:
-	var forward: Vector3 = -host.player.player_model.global_basis.z; forward.y = 0.0; forward = forward.normalized(); var area := int(lift["area"]); var best := Vector3.INF; var reach := -1.0
-	for direction: Vector3 in [forward, -forward]:
-		var point: Vector3 = host._ladder_shot(origin, direction, stage, area, false, 0.0, true); var distance := Vector2(point.x - origin.x, point.z - origin.z).length()
-		if distance > reach: best = point; reach = distance
-	return best
+	riding = false; player.camera_shot_focus = Vector3.INF
+## The ride's camera keeps its angle and follows the player: focus 112 above the player, distance 288, pitch 160, yaw of the pad (stream 0x801086C0, recorded from the original ride).
+func _follow_camera() -> void:
+	var player: CharacterBody3D = host.player; var shot: Dictionary = ride["camera"]; var back: Vector3 = player.player_model.global_basis.z; back.y = 0.0; back = back.normalized()
+	var pitch := float(shot["pitch_raw"]) * TAU / 4096.0; var distance := float(shot["distance_raw"]) / 256.0; player.camera_shot_focus = player.global_position + Vector3.UP * (float(shot["focus_height_raw"]) / 256.0)
+	player.set_camera_shot(player.camera_shot_focus + (back * cos(pitch) + Vector3.UP * sin(pitch)) * distance)
 func _cover() -> void:
 	await host.transition_overlay.request(int(ride["fade_code"])); covered = true
 func _flag(id: int) -> bool:

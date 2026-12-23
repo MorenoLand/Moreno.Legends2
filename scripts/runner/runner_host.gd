@@ -1,6 +1,9 @@
 extends Node
 ## Runs the original game code of an opted-in stage (assets/runner/manifest.json "attach") beside the port: the port's player, flags and messages feed the emulated game, and its actors, scenes, camera, sound and stage requests drive the port.
 
+const BACKGROUND_BANDS := 0x80078F14  # the colour band table GAME 0x800BEF64 binds; with none it sets CLEAR_FRAME (the draw environment clears the frame, colour 0,0,0)
+const CLEAR_FRAME := 0x80078F1E
+const FLUTTER_DECKS := ["ST04", "ST05", "ST06", "ST07"]  # the port shows the outside through their windows; the original clears to black there too
 const Props := preload("res://scripts/world/actors/native_props.gd")
 const Machine := preload("res://scripts/runner/mips_machine.gd")
 const Effects := preload("res://scripts/runner/runner_effects.gd")
@@ -342,6 +345,7 @@ func _exit_tree() -> void:
 		_join()
 	if is_instance_valid(gameplay) and is_instance_valid(gameplay.get("sky")):
 		gameplay.sky.set_canvas_backdrop(false)
+		gameplay.sky.set_clear_black(false)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
@@ -677,7 +681,9 @@ func _tick(batch := 1) -> void:
 		effects.show_world(built_world, level.global_transform)
 		backdrop.show_bands(strips, session.gte_projection(), camera.fov, get_viewport().get_visible_rect().size)
 		sky.show_batches(built_sky)
-		gameplay.sky.set_canvas_backdrop(not strips.is_empty() or built_sky.any(func(list: Array) -> bool: return not list.is_empty()))
+		var drawn_sky: bool = not strips.is_empty() or built_sky.any(func(list: Array) -> bool: return not list.is_empty())
+		gameplay.sky.set_canvas_backdrop(drawn_sky)
+		gameplay.sky.set_clear_black(not drawn_sky and machine.u32(BACKGROUND_BANDS) == 0 and machine.u8(CLEAR_FRAME) != 0 and stage not in FLUTTER_DECKS)
 	var active: bool = machine.u8(SCENE_ACTIVE) != 0
 	if active and not scene_mode:
 		_begin_scene()

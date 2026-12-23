@@ -30,6 +30,9 @@ const JOINT_POSITION := 0x80
 const HEADER := 0x94
 const ANGLES := 0x28
 const SCALE := 0xB0
+## The size the draw code uses (512 = 1.0): SLES 0x8003E238 copies it from the model header when the model is bound, and an actor may set its own afterwards (the ships of ST30 use 1536).
+const ACTOR_SCALE := 0xE0
+const RIGID_SCALE := 0xB0  # the same copy for a model without joints (actor byte 0 bit 4, SLES 0x8003E390)
 const ROT_MATRIX := 0x80060824
 const SCRATCH := 0x801F0400
 const CONTROL := 0xA0
@@ -227,6 +230,9 @@ func sync() -> void:
 		_orient()
 	else:
 		rotation.y = -float(machine.s16(address + 0x2A) & 4095) * TAU / 4096.0
+	if not passive:
+		var size := address + (RIGID_SCALE if machine.u8(address) & 4 else ACTOR_SCALE); var live := Vector3(machine.s16(size), machine.s16(size + 2), machine.s16(size + 4)) / 512.0
+		if live.x > 0.0 and live.y > 0.0 and live.z > 0.0 and live != model.scale: model.scale = live
 	max_health = machine.s16(address + HEALTH + 2)
 	health = machine.s16(address + HEALTH)
 	var bounds := machine.u32(address + BOUNDS)

@@ -106,6 +106,7 @@ var interaction_vertical_speed := 0.0
 var interaction_movement_ticks := 0
 var interaction_target_y := NAN
 var camera_shot := Vector3.INF
+var camera_shot_focus := Vector3.INF
 var scripted_walk: Dictionary = {}
 var special_actions: Dictionary = {}
 var equipped_special := 0
@@ -1075,7 +1076,8 @@ func set_camera_shot(point: Vector3) -> void:
 	if not point.is_finite():
 		return
 	camera.global_position = point; camera_world_position = point; camera_world_origin = camera_pivot.global_position; camera_world_basis = camera_pivot.global_basis; camera_world_valid = true
-	if (camera_pivot.global_position - point).length_squared() > 0.000001 and absf((camera_pivot.global_position - point).normalized().y) < 0.999: camera.look_at(camera_pivot.global_position, Vector3.UP)
+	var focus := camera_shot_focus if camera_shot_focus.is_finite() else camera_pivot.global_position
+	if (focus - point).length_squared() > 0.000001 and absf((focus - point).normalized().y) < 0.999: camera.look_at(focus, Vector3.UP)
 	camera_distance = (camera_world_position - camera_pivot.global_position).dot(camera_pivot.global_basis.z)
 func refresh_room_camera(preserve_world: bool = false) -> void:
 	if not preserve_world: camera_world_valid = false; camera_distance = -1.0

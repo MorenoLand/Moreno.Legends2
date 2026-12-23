@@ -333,7 +333,7 @@ func _prepare_area(transition: bool = false) -> bool:
 				if int(parameters["area"]) == int(areas[area_picker.selected]["index"]): depth_cue_parameters = parameters; break
 	preload("res://scripts/world/rendering/native_material.gd").depth_cue(level, depth_cue_parameters)
 	preload("res://scripts/world/rendering/native_material.gd").depth_cue(player.player_model, depth_cue_parameters)
-	if is_instance_valid(sky): sky.set_flying(not (bool(depth_cue_parameters.get("enabled", false)) and depth_cue_parameters.get("far_rgb", [0, 0, 0]) == [0, 0, 0]))
+	if is_instance_valid(sky): sky.set_flying(not sky.black_room(depth_cue_parameters))
 	var first := true
 	for node in level.find_children("*", "MeshInstance3D", true, false):
 		var mesh_node := node as MeshInstance3D
@@ -818,8 +818,8 @@ func _stream_room_activated(stage: String, area: int) -> void:
 	depth_cue_parameters = preload("res://scripts/world/rendering/native_material.gd").area_parameters("res://assets/levels/%s/lighting.json" % stage, area)
 	preload("res://scripts/world/rendering/native_material.gd").depth_cue(player.player_model, depth_cue_parameters)
 	# Black depth-cue rooms (mine, ruins) draw a black backdrop instead of the sky, matching the far colour the geometry fades to.
-	var black_room: bool = bool(depth_cue_parameters.get("enabled", false)) and depth_cue_parameters.get("far_rgb", [0, 0, 0]) == [0, 0, 0]
 	if is_instance_valid(sky):
+		var black_room: bool = sky.black_room(depth_cue_parameters)
 		sky.set_flying(not black_room)
 		if black_room: sky.set_fog(false, depth_cue_parameters)
 	var old_stage := manifest_path.get_base_dir().get_file()

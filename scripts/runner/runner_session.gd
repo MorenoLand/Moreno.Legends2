@@ -291,7 +291,8 @@ func render_world() -> Dictionary:
 			if words == 0:
 				break
 			var scale := 1.0 if type & 0xFC == 0x2C else float(1 << shift)
-			primitives.append([_words(address, words), Vector3(machine.s16(address + 8), machine.s16(address + 10), machine.s16(address + 0x10)) * scale, type & 0xFC == 0xF4])
+			# Types 0xF1 to 0xF3 (the glow of an enemy's eye) hold no world point: +8 is the centre on the screen, already projected, and the low 12 bits of +0x10 its ordering table slot (SLES 0x800393F4).
+			primitives.append([_words(address, words), Vector3(machine.s16(address + 8), machine.s16(address + 10), machine.s16(address + 0x10)) * scale, type & 0xFC == 0xF4, machine.u16(address + 0x10) & 0xFFF if type > 0xF0 and type < 0xF4 else 0])
 			address += words * 4
 		for record: Array in listed:
 			_put_words(RECORD_LIST, record[0])
@@ -321,7 +322,10 @@ func render_world() -> Dictionary:
 			if record[2]:
 				screen.append_array(packets)
 			elif not packets.is_empty():
-				world.append({"packets": packets} if linked else {"position": record[1], "packets": packets})
+				if record[3] > 0:
+					for packet: Dictionary in packets:
+						packet["slot"] = record[3]
+				world.append({"packets": packets} if linked or record[3] > 0 else {"position": record[1], "packets": packets})
 		machine.call_function(0x800158F8)
 		machine.put32(RECORD_END, list_end)
 		machine.put32(PRIMITIVE_END, primitive_end)

@@ -14,29 +14,43 @@ static func apply(root: Node3D) -> void:
 		var surface := int(entry["surface_index"]); var layers: Dictionary = nodes[node].get(surface, {})
 		for index in entry["triangle_indices"].size(): layers[int(entry["triangle_indices"][index])] = maxi(int(layers.get(int(entry["triangle_indices"][index]), 0)), int(entry["layers"][index]))
 		nodes[node][surface] = layers
-	for node: MeshInstance3D in nodes:
-		var original: Mesh = node.mesh; var id := original.get_instance_id()
-		if mesh_cache.has(id): node.mesh = mesh_cache[id]; continue
-		var replacement := ArrayMesh.new(); replacement.resource_name = original.resource_name
-		for surface in original.get_surface_count():
-			var arrays := _expanded_arrays(original.surface_get_arrays(surface)); var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]; var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] is PackedColorArray else PackedColorArray()
-			if not arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array or arrays[Mesh.ARRAY_NORMAL].is_empty():
-				var normals := PackedVector3Array(); normals.resize(vertices.size())
-				for triangle in vertices.size() / 3:
-					var first := triangle * 3; var normal := (vertices[first + 1] - vertices[first]).cross(vertices[first + 2] - vertices[first]).normalized()
-					for corner in 3: normals[first + corner] = normal
-				arrays[Mesh.ARRAY_NORMAL] = normals
-			if colors.is_empty(): colors.resize(vertices.size()); colors.fill(Color.WHITE)
-			for vertex in colors.size(): var color := colors[vertex]; color.a = 1.0; colors[vertex] = color
-			var layers: Dictionary = nodes[node].get(surface, {})
-			for triangle: int in layers:
-				for corner in 3: var vertex := triangle * 3 + corner; var color := colors[vertex]; color.a = float(layers[triangle]) / 255.0; colors[vertex] = color
-			arrays[Mesh.ARRAY_COLOR] = colors; replacement.add_surface_from_arrays(original.surface_get_primitive_type(surface), arrays)
-			if replacement.get_surface_count() != surface + 1: return
-			replacement.surface_set_material(surface, original.surface_get_material(surface)); replacement.surface_set_name(surface, original.surface_get_name(surface))
-		replacement.set_meta("coplanar_overlays", true); replacement.set_meta("coplanar_scanned", true); mesh_cache[id] = replacement; node.mesh = replacement
+	for node: MeshInstance3D in nodes: _raise_faces(node, nodes[node])
 	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		if node.mesh != null: node.mesh.set_meta("coplanar_scanned", true)
+## A moving part resting on the map (a lift platform) shares its plane with the floor; the original's draw order puts it in front.
+static func raise(root: Node3D) -> void:
+	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if node.mesh == null or node.skin != null or bool(node.mesh.get_meta("coplanar_raised", false)): continue
+		var surfaces := {}
+		for surface in node.mesh.get_surface_count():
+			var layers := {}; var arrays := node.mesh.surface_get_arrays(surface); var indices: Variant = arrays[Mesh.ARRAY_INDEX]; var count: int = indices.size() if indices is PackedInt32Array and not indices.is_empty() else arrays[Mesh.ARRAY_VERTEX].size()
+			for triangle in count / 3: layers[triangle] = 1
+			surfaces[surface] = layers
+		_raise_faces(node, surfaces); node.mesh.set_meta("coplanar_raised", true)
+		for surface in node.mesh.get_surface_count():
+			var material := node.get_active_material(surface) as ShaderMaterial
+			if material != null: material.set_shader_parameter("coplanar_overlay_flags", true)
+static func _raise_faces(node: MeshInstance3D, surfaces: Dictionary) -> void:
+	var original: Mesh = node.mesh; var id := original.get_instance_id()
+	if mesh_cache.has(id): node.mesh = mesh_cache[id]; return
+	var replacement := ArrayMesh.new(); replacement.resource_name = original.resource_name
+	for surface in original.get_surface_count():
+		var arrays := _expanded_arrays(original.surface_get_arrays(surface)); var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]; var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] is PackedColorArray else PackedColorArray()
+		if not arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array or arrays[Mesh.ARRAY_NORMAL].is_empty():
+			var normals := PackedVector3Array(); normals.resize(vertices.size())
+			for triangle in vertices.size() / 3:
+				var first := triangle * 3; var normal := (vertices[first + 1] - vertices[first]).cross(vertices[first + 2] - vertices[first]).normalized()
+				for corner in 3: normals[first + corner] = normal
+			arrays[Mesh.ARRAY_NORMAL] = normals
+		if colors.is_empty(): colors.resize(vertices.size()); colors.fill(Color.WHITE)
+		for vertex in colors.size(): var color := colors[vertex]; color.a = 1.0; colors[vertex] = color
+		var layers: Dictionary = surfaces.get(surface, {})
+		for triangle: int in layers:
+			for corner in 3: var vertex := triangle * 3 + corner; var color := colors[vertex]; color.a = float(layers[triangle]) / 255.0; colors[vertex] = color
+		arrays[Mesh.ARRAY_COLOR] = colors; replacement.add_surface_from_arrays(original.surface_get_primitive_type(surface), arrays)
+		if replacement.get_surface_count() != surface + 1: return
+		replacement.surface_set_material(surface, original.surface_get_material(surface)); replacement.surface_set_name(surface, original.surface_get_name(surface))
+	replacement.set_meta("coplanar_overlays", true); replacement.set_meta("coplanar_scanned", true); mesh_cache[id] = replacement; node.mesh = replacement
 static func _expanded_arrays(arrays: Array) -> Array:
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array()
 	if indices.is_empty(): return arrays.duplicate()
