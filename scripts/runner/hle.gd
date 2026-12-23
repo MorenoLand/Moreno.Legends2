@@ -2,11 +2,17 @@ extends "res://scripts/runner/hle_bios.gd"
 ## Engine services of the original game implemented against the port; every h_XXXXXXXX method replaces the original function at that address.
 
 const Bridge := preload("res://scripts/runner/runner_bridge.gd")
+const Tube := preload("res://scripts/runner/runner_tube.gd")
 
 var gte
 var bridge := Bridge.new()
 var frame := 0
 var fades: Array = []
+
+
+## ST52 0x800ED688: the overlay's tube wall (installed by RunnerSession.open, the address means something else in other stages).
+func tube_wall() -> void:
+	Tube.draw(machine)
 
 
 ## GAME 0x800C3CB4: the original player update runs while a scene drives the player; otherwise the port's player controller stays authoritative.

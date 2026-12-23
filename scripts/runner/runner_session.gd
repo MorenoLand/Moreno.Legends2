@@ -81,7 +81,11 @@ func open(stage_name: String, source := DIRECTORY) -> bool:
 	for kind in ["models", "root", "bank1"]:
 		if entry.has(kind):
 			machine.load_image(directory + str(entry[kind]["file"]), int(entry[kind]["address"]))
-	return machine.load_unit_file("engine", directory + "engine.gd") and machine.load_unit_file("ovl", directory + str(entry["unit"]))
+	if not machine.load_unit_file("engine", directory + "engine.gd") or not machine.load_unit_file("ovl", directory + str(entry["unit"])):
+		return false
+	if stage == Hle.Tube.STAGE:
+		machine.fn[Hle.Tube.ADDRESS] = hle.tube_wall
+	return true
 
 
 ## Runs the new-game initialisers, then the original stage set-up (GAME 0x800BA374) and area set-up (GAME 0x800BA48C) for the given stage number and area.

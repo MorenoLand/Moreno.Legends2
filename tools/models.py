@@ -2599,7 +2599,7 @@ def runner_project(work, driver):
 	"""Writes a minimal project in build/ that holds the runner scripts and a main scene running one driver script, so headless checks never start the game's autoloads."""
 	import shutil
 	(work / "scripts/runner").mkdir(parents=True, exist_ok=True)
-	for name in ("mips_unit.gd", "mips_machine.gd", "gte.gd", "hle.gd", "hle_bios.gd", "runner_bridge.gd", "runner_gpu.gd", "runner_session.gd", driver + ".gd"): shutil.copyfile(RUNNER_HLE / name, work / "scripts/runner" / name)
+	for name in ("mips_unit.gd", "mips_machine.gd", "gte.gd", "hle.gd", "hle_bios.gd", "runner_tube.gd", "runner_bridge.gd", "runner_gpu.gd", "runner_session.gd", driver + ".gd"): shutil.copyfile(RUNNER_HLE / name, work / "scripts/runner" / name)
 	(work / "project.godot").write_text(f'config_version=5\n[application]\nconfig/name="{driver}"\nrun/main_scene="res://main.tscn"\n', encoding="utf-8")
 	(work / "main.tscn").write_text(f'[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://scripts/runner/{driver}.gd" id="1"]\n[node name="Driver" type="Node"]\nscript = ExtResource("1")\n', encoding="utf-8")
 def runner_pilot(engine, stage="ST1D", directory=None):
