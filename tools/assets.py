@@ -117,7 +117,6 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 	if "models" in only:
 		if not tasks: export_models(source, stages, report)
 		task("player", models.export_player); task("outfits", models.export_outfits); task("special_weapon_0f", models.export_extinguisher); task("player_effects", models.export_player_effects); task("special_modes", models.export_special_modes); task("weapon_stats", models.export_weapon_stats); task("special_weapon_05", lambda: models.export_special_weapon(5)); task("special_weapon_06", lambda: models.export_special_weapon(6)); task("special_weapon_0e", lambda: models.export_special_weapon(14)); task("special_weapon_03", lambda: models.export_special_weapon(3)); task("special_weapon_04", lambda: models.export_special_weapon(4)); task("special_weapon_10", lambda: models.export_special_weapon(16)); task("special_weapon_07", lambda: models.export_special_weapon(7)); task("special_weapon_08", lambda: models.export_special_weapon(8)); task("special_weapon_09", lambda: models.export_special_weapon(9)); task("special_weapon_0a", lambda: models.export_special_weapon(10)); task("special_weapon_0b", lambda: models.export_special_weapon(11)); task("special_weapon_0c", lambda: models.export_special_weapon(12)); task("special_weapon_11", lambda: models.export_special_weapon(17)); task("special_weapon_0d", lambda: models.export_special_weapon(13)); task("player_library", lambda: models.export_player_library(ROOT / "assets/library/players"))
-	if set(only) & {"world", "models"} and (not stages or "ST11" in stages): task("icefield_effects", models.export_icefield_effects)
 	if set(only) & {"world", "models"} and (not stages or "ST1D" in stages): task("arena_barriers", models.export_arena_barriers)
 	for clip_stage in ("ST1C", "ST25", "ST46"):
 		if "world" in only and (not stages or clip_stage in stages): task("player_clips_" + clip_stage, lambda clip_stage=clip_stage: cinematics.export_scene_player_clips(clip_stage))
@@ -139,6 +138,7 @@ def prepare(cue, source, stages, only, report_path=None, tasks=()):
 	if "world" in only:
 		for scripted_stage in ["ST04", "ST08", *models.INTERIOR_SCRIPT_BINDINGS]:
 			if not stages or scripted_stage in stages: task("scripted_actors_" + scripted_stage, lambda scripted_stage=scripted_stage: models.export_stage_scripted_actors(source / "DAT", ROOT / "assets/levels" / scripted_stage, scripted_stage))
+	if set(only) & {"world", "models"} and (not stages or "ST11" in stages): task("icefield_effects", models.export_icefield_effects)
 	if "world" in only and (not stages or "ST1E" in stages): task("fire_mission", cinematics.export_fire_mission)
 	if "world" in only and (not stages or "ST3A" in stages): task("flight_scene", cinematics.export_flight_scene)
 	if "world" in only and (not stages or "ST08" in stages): task("landing_scene", cinematics.export_landing_scene)
