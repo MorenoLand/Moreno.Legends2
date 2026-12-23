@@ -61,7 +61,9 @@ def bank_signature(bank):
 		for tone in range(metadata[program * 8]):
 			offset = bank["programs"] * 8 + program * 320 + tone * 20; struct.pack_into("<I", metadata, offset, (u32(metadata, offset) - bank["spu_offset"]) & 0xffffffff)
 	return hashlib.sha256(metadata + bank["data"][bank["waveform"]:bank["waveform"] + bank["waveform_size"]]).hexdigest()
-def reverb_signature(digest, profile, gain): return hashlib.sha256((digest + json.dumps(profile, sort_keys=True) + repr(gain)).encode()).hexdigest()
+REVERB_FIR = (-1, 0, 2, 0, -10, 0, 35, 0, -103, 0, 266, 0, -616, 0, 1332, 0, -2960, 0, 10246, 16384, 10246, 0, -2960, 0, 1332, 0, -616, 0, 266, 0, -103, 0, 35, 0, -10, 0, 2, 0, -1)
+REVERB_FILTER = "39-tap FIR of the sound chip between 44100 and 22050 Hz"
+def reverb_signature(digest, profile, gain): return hashlib.sha256((digest + json.dumps(profile, sort_keys=True) + repr(gain) + REVERB_FILTER).encode()).hexdigest()
 def seed_audio_cache(executable):
 	profile = reverb_profile(executable); archives = {}
 	for manifest in sorted((ROOT / "assets/audio").glob("*/manifest.json"), key=lambda path: (path.parent.name != "ST0F", str(path))):
@@ -73,7 +75,7 @@ def seed_audio_cache(executable):
 			source = archives[archive]; offset = int(entry["adpcm_file_offset"], 16); encoded = source[offset:offset + int(entry["adpcm_bytes"])]; raw = bytes.fromhex(entry["raw_tone"]); signature = pcm_signature(encoded, int(entry["spu_pitch"]), struct.unpack_from("<I", raw, 14)[0]); filename = str(entry["file"]); path = ROOT / filename.removeprefix("res://") if filename.startswith("res://") else manifest.parent / filename
 			if path.is_file() and signature not in PCM_CACHE and audio_matches(path, entry): PCM_CACHE[signature] = (path, {**{key: entry[key] for key in AUDIO_KEYS}, "dsp": entry.get("dsp", {})})
 			wet = entry.get("reverb", {}); filename = str(wet.get("file", "")); path = ROOT / filename.removeprefix("res://") if filename.startswith("res://") else manifest.parent / filename
-			if wet.get("profile") == profile["profile"] and wet.get("gain_baked") == entry.get("gain") and reverb_signature(entry["pcm_sha256"], profile, entry["gain"]) not in REVERB_CACHE and path.is_file() and audio_matches(path, wet): REVERB_CACHE[reverb_signature(entry["pcm_sha256"], profile, entry["gain"])] = (path, dict(wet))
+			if wet.get("profile") == profile["profile"] and wet.get("boundary_filter") == REVERB_FILTER and wet.get("gain_baked") == entry.get("gain") and reverb_signature(entry["pcm_sha256"], profile, entry["gain"]) not in REVERB_CACHE and path.is_file() and audio_matches(path, wet): REVERB_CACHE[reverb_signature(entry["pcm_sha256"], profile, entry["gain"])] = (path, dict(wet))
 def audio_matches(path, entry):
 	try: return ogg_info(path) == (entry["channels"], entry["sample_rate"], entry["frames"])
 	except (ValueError, OSError, struct.error, KeyError): return False
@@ -164,40 +166,23 @@ def render_reverb(effect, destination, profile, gain):
 	source = ROOT / effect["file"].removeprefix("res://"); digest = effect["pcm_sha256"]; signature = reverb_signature(digest, profile, gain)
 	if signature in REVERB_CACHE:
 		path, metadata = REVERB_CACHE[signature]; write_output(destination, path.read_bytes()); return {**metadata, "file": destination.name, "source_waveform": source.name}
+	global np; ensure_package("numpy", "numpy==2.3.5"); import numpy as np
 	channels, rate, pcm = (1, 44100, PCM_BYTES[digest]) if digest in PCM_BYTES else decode_ogg(source)
 	if channels != 1 or rate != 44100: raise ValueError("Native effect PCM must be mono signed16 at44100Hz")
-	samples = array("h", pcm)
-	registers = profile["registers"]; signed = [(value & 32767) - (value & 32768) for value in registers]; memory_size = (0x80000 - profile["work_area_start"]) // 2; memory = array("h", [0]) * memory_size; cursor = 0; wet = [0, 0]; hold = 0; phase = 0; output = array("h"); quiet = 0; peak = 0; tail_start = len(samples)
-	feedback = max(abs(signed[index] / 32768.0) for index in (7, 8, 9)); cycles = max(1, math.ceil(math.log(1.0 / 65536.0) / math.log(feedback))) if feedback > 0 else 1; maximum = len(samples) + memory_size * 2 * (cycles + 2)
-	def clamp(value): return max(-32768, min(32767, value))
-	def read(index, bias=0): return memory[(cursor + registers[index] * 4 + bias) % memory_size]
-	def write(index, value): memory[(cursor + registers[index] * 4) % memory_size] = clamp(value)
-	def multiply(index, value): return (signed[index] * value) >> 15
-	for frame in range(maximum):
-		dry = clamp(round(samples[frame] * gain)) if frame < len(samples) else 0
-		if phase == 0: hold = dry; reconstructed = wet[:]; phase = 1
-		else:
-			previous = wet[:]; incoming = (hold + dry) >> 1
-			for destination_register, source_register, channel in [(10, 16, 0), (11, 17, 1), (18, 25, 0), (19, 24, 1)]:
-				prior = read(destination_register, -1); write(destination_register, multiply(2, multiply(30 + channel, incoming) + multiply(7, read(source_register)) - prior) + prior)
-			for channel in range(2):
-				value = sum(multiply(3 + index, read(register + channel)) for index, register in enumerate((12, 14, 20, 22)))
-				for volume, destination_register, delay_register in [(8, 26 + channel, 0), (9, 28 + channel, 1)]:
-					value -= multiply(volume, read(destination_register, -registers[delay_register] * 4)); write(destination_register, value); value = multiply(volume, clamp(value)) + read(destination_register, -registers[delay_register] * 4)
-				wet[channel] = (profile["depth"][channel] * clamp(value)) >> 15
-			cursor = (cursor + 1) % memory_size; reconstructed = [(previous[channel] + wet[channel]) >> 1 for channel in range(2)]; phase = 0
-		values = [clamp(dry + value) for value in reconstructed]; output.extend(values); peak = max(peak, *(abs(value) for value in values))
-		if frame >= tail_start:
-			quiet = quiet + 1 if max(abs(value) for value in values) <= 8 else 0
-			if quiet >= memory_size * 2: break
-	write_audio(destination, 2, 44100, output.tobytes())
-	metadata = {"file": destination.name, "sample_rate": 44100, "channels": 2, "frames": len(output) // 2, "duration_seconds": len(output) / 88200.0, "tail_frames": len(output) // 2 - len(samples), "volume_db": 0.0, "gain_baked": gain, "peak": peak, "pcm_sha256": hashlib.sha256(output.tobytes()).hexdigest(), "source_waveform": source.name, "profile": profile["profile"], "boundary_filter": "Local SPU reference two-frame input average and linear output reconstruction", "hardware_dsp_parity": "unverified", "tail_threshold_pcm16": 8, "tail_window_frames": memory_size * 2}; REVERB_CACHE[signature] = (destination, metadata); return metadata
+	dry = np.clip(np.rint(np.frombuffer(pcm, "<i2") * gain), -32768, 32767).astype(np.int64); registers = profile["registers"]; window = 0x80000 - profile["work_area_start"]; feedback = max(abs(((registers[index] & 32767) - (registers[index] & 32768)) / 32768.0) for index in (7, 8, 9)); cycles = max(1, math.ceil(math.log(1.0 / 65536.0) / math.log(feedback))) if feedback > 0 else 1; maximum = len(dry) + window * (cycles + 2); tail = window * 4; end = None
+	while end is None:
+		sent = np.zeros((2, min(maximum, len(dry) + tail)), np.int64); sent[:, :len(dry)] = dry; mixed = np.clip(sent + mix_reverb(sent, profile), -32768, 32767); loud = np.concatenate(([len(dry) - 1], len(dry) + np.nonzero(np.abs(mixed[:, len(dry):]).max(0) > 8)[0], [mixed.shape[1]])); quiet = np.nonzero(np.diff(loud) > window)[0]
+		if len(quiet): end = int(loud[quiet[0]]) + window + 1
+		elif mixed.shape[1] == maximum: end = maximum
+		tail *= 2
+	output = mixed[:, :end].astype("<i2").T.tobytes(); write_audio(destination, 2, 44100, output)
+	metadata = {"file": destination.name, "sample_rate": 44100, "channels": 2, "frames": end, "duration_seconds": end / 44100.0, "tail_frames": end - len(dry), "volume_db": 0.0, "gain_baked": gain, "peak": int(np.abs(mixed[:, :end]).max()), "pcm_sha256": hashlib.sha256(output).hexdigest(), "source_waveform": source.name, "profile": profile["profile"], "boundary_filter": REVERB_FILTER, "tail_threshold_pcm16": 8, "tail_window_frames": window}; REVERB_CACHE[signature] = (destination, metadata); return metadata
 def export_reverb(exe, effects, output, stage_directory):
 	profile = reverb_profile(exe)
 	for key, effect in effects.items():
 		if not bytes.fromhex(effect["raw_tone"])[5]: continue
 		effect["reverb"] = referenced_reverb(effect, output, profile)
-	return {"profile": profile, "stages": stage_reverb_flags(stage_directory), "selection_source": "SLES0x8001D7C4 ->0x8001D834 flags;0x8001ED94..0x8001EDD4 tone.byte5 andglobalflags.bit0", "reference": "psxrecomp/runtime/src/spu.c reverb_step/rev_reconstruct", "mix_limits": "Each effect is rendered into a cleared reverb work area; simultaneous voices do not share hardware clipping or history"}
+	return {"profile": profile, "stages": stage_reverb_flags(stage_directory), "selection_source": "SLES0x8001D7C4 ->0x8001D834 flags;0x8001ED94..0x8001EDD4 tone.byte5 andglobalflags.bit0", "mix_limits": "Each effect is rendered into a cleared reverb work area; simultaneous voices do not share hardware clipping or history"}
 
 SECTION_TYPES.update({9, 16})
 OUTPUT = ROOT / "assets/audio/ST0F"
@@ -302,7 +287,7 @@ def render_effect(encoded, pitch, tone, destination):
 		for back, coefficient in zip((3, 2, 1, 0), (255 - index, 511 - index, 256 + index, index)): accumulator += SPU_GAUSSIAN[coefficient] * (samples[position - back] if position >= back else 0)
 		value = ((accumulator >> 15) + 32768) % 65536 - 32768; value = max(-32768, min(32767, (value * level) >> 15)); pcm.extend(struct.pack("<h", value)); peak = max(peak, abs(value)); level, phase, divider = spu_envelope(level, phase, divider, adsr); fraction += pitch; position += fraction >> 12; fraction &= 4095
 	write_audio(destination, 1, 44100, pcm); PCM_BYTES[hashlib.sha256(pcm).hexdigest()] = bytes(pcm)
-	metadata = {"sample_rate": 44100, "channels": 1, "frames": len(pcm) // 2, "duration_seconds": len(pcm) / 88200, "peak": peak, "pcm_sha256": hashlib.sha256(pcm).hexdigest(), "dsp": {"adpcm": "Reference integer predictor/history/clamp", "interpolation": "Reference four-tap PS1 Gaussian, native pitch counter", "envelope": "Reference PS1 ADSR divider/rate stepping at44100Hz", "gain": "Bank/program/tone gain remains in volume_db", "reverb": "unverified; not rendered", "source": "psxrecomp/runtime/src/spu.c decode_block/calc_vc_delta/adsr_run and runtime/include/spu_gauss.h", "gaussian_table_sha256": hashlib.sha256(struct.pack("<512h", *SPU_GAUSSIAN)).hexdigest()}}; PCM_CACHE[signature] = (destination, metadata); return metadata
+	metadata = {"sample_rate": 44100, "channels": 1, "frames": len(pcm) // 2, "duration_seconds": len(pcm) / 88200, "peak": peak, "pcm_sha256": hashlib.sha256(pcm).hexdigest(), "dsp": {"adpcm": "Reference integer predictor/history/clamp", "interpolation": "Reference four-tap PS1 Gaussian, native pitch counter", "envelope": "Reference PS1 ADSR divider/rate stepping at44100Hz", "gain": "Bank/program/tone gain remains in volume_db", "gaussian_table_sha256": hashlib.sha256(struct.pack("<512h", *SPU_GAUSSIAN)).hexdigest()}}; PCM_CACHE[signature] = (destination, metadata); return metadata
 def score_events(path, section):
 	raw = path.read_bytes(); size = u32(raw, section + 4)
 	if u32(raw, section) not in (8, 9, 15, 16): raise ValueError("Expected original sequence section")
@@ -332,7 +317,7 @@ def score_events(path, section):
 		time_ns += delta * max(2400000, tempo * 1000 // division)
 	else: raise ValueError("Original sequence has no end event")
 	return events, {"sequence_section_offset": hex(section), "sequence_bytes": size, "division": division, "initial_tempo_us": u32(data, 4), "events": len(events), "duration_ns": time_ns, "end_offset": hex(position), "sequence_sha256": hashlib.sha256(data).hexdigest()}
-MUSIC_RENDERER = "Original sequencer SLES 0x800213A0 driving SPU ADPCM, Gaussian, ADSR and reverb voices"
+MUSIC_RENDERER = "Original sequencer SLES 0x800213A0 driving SPU ADPCM, Gaussian, ADSR and reverb voices, 39-tap reverb resampling"
 MUSIC_STEP = 10000 * 8 * 44100 / 33868800
 MUSIC_SILENCE = 2
 class VoiceEnvelope:
@@ -444,8 +429,8 @@ class ScoreDriver:
 				if note["reverb"]: sent[channel, start + first - begin:start + count - begin] += voice
 		return dry + mix_reverb(np.clip(sent, -32768, 32767), profile)
 def mix_reverb(sent, profile):
-	"""render_reverb for a stereo mix, in blocks shorter than the smallest delay between a write and a later read."""
-	registers = profile["registers"]; signed = [(value & 32767) - (value & 32768) for value in registers]; size = (0x80000 - profile["work_area_start"]) // 2; frames = sent.shape[1] // 2; memory = np.zeros(size, np.int64); wet = np.zeros((2, frames + 1), np.int64); incoming = (sent[:, 0:frames * 2:2] + sent[:, 1:frames * 2:2]) >> 1
+	"""The 22050 Hz reverb of a stereo send at 44100 Hz, in blocks shorter than the smallest delay between a write and a later read."""
+	registers = profile["registers"]; signed = [(value & 32767) - (value & 32768) for value in registers]; size = (0x80000 - profile["work_area_start"]) // 2; frames = (sent.shape[1] + 1) // 2; memory = np.zeros(size, np.int64); wet = np.zeros((2, frames * 2), np.int64); incoming = np.stack([np.clip(np.convolve(np.pad(channel, (0, frames * 2 - len(channel))), REVERB_FIR)[1:frames * 2:2] >> 15, -32768, 32767) for channel in sent])
 	writes = [registers[index] * 4 for index in (10, 11, 18, 19, 26, 27, 28, 29)]; delays = {(index, delay): (registers[index] - registers[delay]) * 4 for index, delay in ((26, 0), (27, 0), (28, 1), (29, 1))}; reads = [registers[index] * 4 for index in (12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25)] + list(delays.values()); block = min((write - read) % size or size for write in writes for read in reads)
 	def multiply(index, value): return signed[index] * value >> 15
 	for begin in range(0, frames, block):
@@ -459,8 +444,8 @@ def mix_reverb(sent, profile):
 			value = sum(multiply(3 + index, taps[registers[register + channel] * 4]) for index, register in enumerate((12, 14, 20, 22)))
 			for volume, target, delay in [(8, 26 + channel, 0), (9, 28 + channel, 1)]:
 				earlier = taps[delays[target, delay]]; value = np.clip(value - multiply(volume, earlier), -32768, 32767); memory[(line + registers[target] * 4) % size] = value; value = multiply(volume, value) + earlier
-			wet[channel, line + 1] = profile["depth"][channel] * np.clip(value, -32768, 32767) >> 15
-	output = np.zeros(sent.shape, np.int64); output[:, 0:frames * 2:2] = wet[:, :-1]; output[:, 1:frames * 2:2] = (wet[:, :-1] + wet[:, 1:]) >> 1; return output
+			wet[channel, line * 2 + 1] = np.clip(value, -32768, 32767)
+	return np.stack([depth * np.clip(np.convolve(channel, REVERB_FIR)[:sent.shape[1]] >> 14, -32768, 32767) >> 15 for channel, depth in zip(wet, profile["depth"])])
 def render_music(archive, sequence_section, bank_section, stem, output_dir=None, looped=True):
 	bank = bank_data(archive, bank_section); events, provenance = score_events(archive, sequence_section); target = (OUTPUT if output_dir is None else Path(output_dir)) / (stem + ".ogg"); event_path = WORK / (stem + "_events.json"); signature = bank_signature(bank); notes = sum(event["status"] >> 4 == 9 and bool(event["data"][1]) for event in events); metadata = None
 	if target.is_file() and event_path.is_file():
