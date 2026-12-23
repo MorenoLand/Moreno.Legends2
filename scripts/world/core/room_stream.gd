@@ -322,7 +322,6 @@ func _ensure_room_loaded(stage: String, area: int) -> bool:
 	await get_tree().process_frame
 	await preload("res://scripts/world/core/native_coplanar_overlays.gd").warm(room)
 	preload("res://scripts/world/rendering/native_material.gd").apply(room)
-	if not bool(room_info[key].get("exterior", false)): preload("res://scripts/world/rendering/native_material.gd").open_streams(room)
 	await get_tree().process_frame
 	var slice_start := Time.get_ticks_usec()
 	for item in room.find_children("*", "MeshInstance3D", true, false):
@@ -472,12 +471,12 @@ func open_transition_door(stage: String, area: int, route: Dictionary, rate: flo
 	var portal := {"source": {"stage": stage, "area": area}, "destination": {"stage": str(route["destination_stage"]), "area": int(route["destination_area"])}, "source_panel": source, "source_native_door": route.get("native_door", {}), "source_slot": int(route["door_slot"]), "source_contact_raw": route["source_transform_raw"], "source_yaw_raw": int(route["source_transform_raw"][3]), "normal_axis": "x" if int(source["axis"]) == 0 else "z", "world_center": [center.x, center.y, center.z], "shared_panel_size": [float(bounds["max"][lateral]) - float(bounds["min"][lateral]), float(bounds["max"][1]) - float(bounds["min"][1])]}
 	var key := _portal_key(portal)
 	if transition_doors.has(key): return true
-	transition_doors[key] = portal
+	transition_doors[key] = portal; _stream_door(portal, true)
 	_refresh_native_floor_apertures(_room_key(stage, area))
 	_refresh_open_meshes(_room_key(stage, area), str(source["node"]))
 	_refresh_camera_layers()
 	if await _open_leaf(portal, true): _create_doorway_backing(portal, key); return true
-	transition_doors.erase(key)
+	transition_doors.erase(key); _stream_door(portal, false)
 	_refresh_native_floor_apertures(_room_key(stage, area))
 	_refresh_open_meshes(_room_key(stage, area), str(source["node"]))
 	_refresh_camera_layers()
@@ -494,7 +493,7 @@ func close_transition_door(stage: String, area: int, route: Dictionary) -> void:
 		portal_leaves.erase(key); leaf.queue_free()
 	if portal_depth_views.has(key): portal_depth_views[key].queue_free(); portal_depth_views.erase(key)
 	if portal_backings.has(key): portal_backings[key].queue_free(); portal_backings.erase(key)
-	transition_doors.erase(key)
+	transition_doors.erase(key); _stream_door(portal, false)
 	_refresh_native_floor_apertures(_room_key(stage, area))
 	_refresh_open_meshes(_room_key(stage, area), str(portal["source_panel"]["node"]))
 	_refresh_camera_layers()
@@ -798,11 +797,11 @@ func _create_doorway_backing(portal: Dictionary, key: String) -> void:
 	var axis := 0 if str(portal["normal_axis"]) == "x" else 2; var sign := _outward_sign(portal, true); var center: Array = portal["world_center"]; var sweep: AABB = portal_leaves[key].get_meta("sweep_bounds"); var far := (sweep.end[axis] if sign > 0.0 else sweep.position[axis]) - float(center[axis])
 	var quad := QuadMesh.new(); quad.size = Vector2(float(portal["shared_panel_size"][0]) + 0.2, float(portal["shared_panel_size"][1]) + 0.2); var material := StandardMaterial3D.new(); material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; material.albedo_color = Color.BLACK; material.cull_mode = BaseMaterial3D.CULL_DISABLED; material.disable_fog = true; quad.material = material
 	var backing := MeshInstance3D.new(); backing.name = "DoorwayBacking"; backing.mesh = quad; backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(backing); backing.global_position = Vector3(float(center[0]), float(center[1]), float(center[2])) + (Vector3.RIGHT if axis == 0 else Vector3.BACK) * (far + 0.05 * sign); backing.rotation.y = PI * 0.5 if axis == 0 else 0.0; portal_backings[key] = backing
-## The exterior side of a door shows the faces of its open-door stream range while the door is open (see native_material.set_stream_open).
+## Both sides of a door show the faces of its open-door stream range while the door is open and the shut door otherwise (see native_material.set_stream_open).
 func _stream_door(portal: Dictionary, open: bool) -> void:
 	for side in ["source", "destination"]:
 		var key := _room_key(str(portal[side]["stage"]), int(portal[side]["area"])); var panel: Variant = portal.get(side + "_panel", null)
-		if rooms.has(key) and panel is Dictionary and bool(room_info[key].get("exterior", false)): preload("res://scripts/world/rendering/native_material.gd").set_stream_open(rooms[key], str(panel["node"]), open)
+		if rooms.has(key) and panel is Dictionary: preload("res://scripts/world/rendering/native_material.gd").set_stream_open(rooms[key], str(panel["node"]), open)
 func _portal_by_key(key: String) -> Dictionary:
 	for portal: Dictionary in portal_layout:
 		if _portal_key(portal) == key: return portal

@@ -1271,7 +1271,7 @@ func _sync_placements() -> void:
 	for rule: Dictionary in gameplay.areas[_area_slot()].get("placement_streams", []):
 		var place := int(rule["placement"]); var key := "%d:%d" % [area, place]
 		var open := machine.u8(table + 4 + place * 8 + 3) & 4 != 0
-		if stream_states.get(key, open) != open:
+		if stream_states.get(key, false) != open:
 			for mesh: Node in level.find_children("placement_%03d_*" % place, "MeshInstance3D", true, false):
 				NativeMaterial.set_stream_open(mesh.get_parent(), str(mesh.name), open)
 		stream_states[key] = open
