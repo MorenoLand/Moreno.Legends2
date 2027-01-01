@@ -7,8 +7,10 @@ import re
 import shutil
 import subprocess
 from functools import lru_cache
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+XR_LAYERS = ("https://cdn.jsdelivr.net/npm/webxr-layers-polyfill@1.1.0/build/webxr-layers-polyfill.min.js", "89ade9e1e8236904282078a02390d49be5052f5b7779321e654d23f3e107d72d")
 PACK_SCRIPT = '''extends SceneTree
 func _initialize() -> void:
 \tvar config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://build/web/packs.json"))
@@ -46,6 +48,14 @@ def group_files(directory):
         else:
             entries[relative] = str(path)
     return entries
+
+def xr_layers(folder):
+    path = folder / XR_LAYERS[0].rsplit("/", 1)[1]
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != XR_LAYERS[1]:
+        with urlopen(XR_LAYERS[0], timeout=60) as response: data = response.read()
+        if hashlib.sha256(data).hexdigest() != XR_LAYERS[1]: raise ValueError("Unexpected content: " + XR_LAYERS[0])
+        path.write_bytes(data)
+    return path
 
 @lru_cache(maxsize=1)
 def voice_sources(root):
@@ -91,6 +101,7 @@ def main():
     packs = output / "packs"
     build.mkdir(parents=True, exist_ok=True)
     packs.mkdir(parents=True, exist_ok=True)
+    layers = xr_layers(build)
     run(args.engine, "--editor", "--import")
     core_paths = {path for name in ("menu", "fades") for path in group_files(ROOT / "assets" / name)}
     groups = {"stage-" + path.name: [path] for path in sorted((ROOT / "assets" / "levels").iterdir()) if path.is_dir()}
@@ -154,6 +165,7 @@ def main():
             chunk_path.unlink()
     run(args.engine, "--export-release", "Web Threads" if args.threads else "Web", str(output / "index.html"))
     shutil.copyfile(ROOT / "assets" / "menu" / "native_gear_background.png", output / "loading_background.png")
+    shutil.copyfile(layers, output / layers.name)
     for name in ("native_font.fnt", "font_atlas.png"):
         shutil.copyfile(ROOT / "assets" / "menu" / name, output / name)
     print(json.dumps({"core_bytes": (output / "index.pck").stat().st_size, "groups": {group: {"bytes": entry["bytes"], "chunks": len(entry["chunks"])} for group, entry in manifest["groups"].items()}}, indent=2))

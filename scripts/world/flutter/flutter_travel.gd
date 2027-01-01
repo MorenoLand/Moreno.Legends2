@@ -65,7 +65,7 @@ static func run(host: Node3D, bypass_story: bool) -> bool:
 	var scene := load("res://assets/levels/ST01/flutter.glb") as PackedScene
 	if scene == null:
 		push_error("Cannot load native Flutter world-map model"); await host.dialogue_box.present_message("ST04", {"index": -1, "text": "Unable to load the Flutter world map."}); return false
-	var presentation: Control = load("res://scripts/world/flutter/flutter_travel.gd").new(); presentation.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); presentation.mouse_filter = Control.MOUSE_FILTER_STOP; host.get_node("HUD").add_child(presentation)
+	var presentation: Control = load("res://scripts/world/flutter/flutter_travel.gd").new(); presentation.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); presentation.mouse_filter = Control.MOUSE_FILTER_STOP; presentation.add_to_group("vr_screen"); host.get_node("HUD").add_child(presentation)
 	var backdrop := ColorRect.new(); backdrop.color = Color.BLACK; backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); presentation.add_child(backdrop)
 	var map := TextureRect.new(); map.texture = load("res://assets/levels/ST01/world_map.png"); map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST; map.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; var side: float = host.get_viewport().get_visible_rect().size.y; map.size = Vector2.ONE * side; map.position = Vector2((host.get_viewport().get_visible_rect().size.x - side) * 0.5, 0); presentation.add_child(map)
 	var factor := side / 240.0; var viewport_origin := Vector2((host.get_viewport().get_visible_rect().size.x - 320.0 * factor) * 0.5, 0); map.size = Vector2.ONE * 512.0 * factor

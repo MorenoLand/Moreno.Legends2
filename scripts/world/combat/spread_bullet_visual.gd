@@ -1,4 +1,5 @@
 extends Node3D
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 const RAW_UNIT := 256.0
 var frame := 0
 var layers: Array[MeshInstance3D] = []
@@ -15,7 +16,7 @@ func set_native_frame(value: int) -> void:
 func _process(_delta: float) -> void: _orient()
 func _orient() -> void:
 	if not is_inside_tree() or layers.is_empty(): return
-	var camera := get_viewport().get_camera_3d()
+	var camera := View.camera(self)
 	if camera == null: return
-	var basis := camera.global_basis * Basis(Vector3.BACK, float(frame & 7) * 256.0 * TAU / 4096.0)
+	var basis := View.facing(camera, global_position) * Basis(Vector3.BACK, float(frame & 7) * 256.0 * TAU / 4096.0)
 	for layer in layers: layer.global_basis = basis

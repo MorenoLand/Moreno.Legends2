@@ -8,10 +8,15 @@ uniform vec4 gate_bounds[8];
 varying vec3 particle_position;
 void vertex() {
 	particle_position = MODEL_MATRIX[3].xyz;
-	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(INV_VIEW_MATRIX[0].xyz * length(MODEL_MATRIX[0].xyz), 0.0), vec4(INV_VIEW_MATRIX[1].xyz * length(MODEL_MATRIX[1].xyz), 0.0), vec4(INV_VIEW_MATRIX[2].xyz * length(MODEL_MATRIX[2].xyz), 0.0), MODEL_MATRIX[3]);
+	vec3 side = INV_VIEW_MATRIX[0].xyz; vec3 up = INV_VIEW_MATRIX[1].xyz; vec3 back = INV_VIEW_MATRIX[2].xyz;
+	if (dot(EYE_OFFSET, EYE_OFFSET) > 0.0) {
+		vec3 toward = normalize(INV_VIEW_MATRIX[3].xyz - MODEL_MATRIX[3].xyz);
+		if (abs(toward.y) < 0.995) { back = toward; side = normalize(cross(vec3(0.0, 1.0, 0.0), back)); up = cross(back, side); }
+	}
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(side * length(MODEL_MATRIX[0].xyz), 0.0), vec4(up * length(MODEL_MATRIX[1].xyz), 0.0), vec4(back * length(MODEL_MATRIX[2].xyz), 0.0), MODEL_MATRIX[3]);
 }
 void fragment() {
-	vec3 eye = INV_VIEW_MATRIX[3].xyz; bool seen = false;
+	vec3 eye = (INV_VIEW_MATRIX * vec4(EYE_OFFSET, 1.0)).xyz; bool seen = false;
 	for (int i = 0; i < gate_count; i++) {
 		float eye_distance = dot(vec4(eye, 1.0), gate_planes[i]); float distance = dot(vec4(particle_position, 1.0), gate_planes[i]);
 		if (eye_distance >= 0.0 || distance < 0.0) { continue; }

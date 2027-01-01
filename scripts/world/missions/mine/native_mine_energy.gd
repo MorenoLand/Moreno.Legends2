@@ -1,4 +1,5 @@
 extends MeshInstance3D
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 var random_source: Callable
 func configure(random_callback: Callable) -> void:
 	random_source = random_callback; mesh = ImmediateMesh.new()
@@ -34,12 +35,12 @@ func redraw(state: int, radius: int, remaining: int, tick: int) -> void:
 				for side in range(4): _quad(geometry, [previous[side], previous[(side + 1) & 3], current[(side + 1) & 3], current[side]], [color_a, color_a, color_b, color_b])
 				previous = current
 	else:
-		var camera := get_viewport().get_camera_3d()
+		var camera := View.camera(self)
 		if camera != null:
 			var radius_world := float((radius + 2) << 4) / 256.0; var roll := float((_random() << 1) & 4095) * TAU / 4096.0
 			var color := Color((96.0 + sin(tick * TAU / 64.0) * 64.0) / 510.0, (96.0 + cos(tick * TAU / 128.0) * 64.0) / 510.0, (96.0 + sin(tick * TAU / 256.0) * 64.0) / 510.0)
 			color *= float(8 - remaining if state == 0 else remaining) / 8.0; color.a = 1
-			var right := global_basis.inverse() * camera.global_basis.x; var up := global_basis.inverse() * camera.global_basis.y
+			var turn := View.facing(camera, global_position); var right := global_basis.inverse() * turn.x; var up := global_basis.inverse() * turn.y
 			for sector in range(16):
 				var first := roll + sector * TAU / 16.0; var second := first + TAU / 16.0
 				_vertex(geometry, (right * cos(first) + up * sin(first)) * radius_world, Color.BLACK); _vertex(geometry, Vector3.ZERO, color); _vertex(geometry, (right * cos(second) + up * sin(second)) * radius_world, Color.BLACK)

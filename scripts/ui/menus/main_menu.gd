@@ -17,6 +17,7 @@ var saves := preload("res://scripts/state/save_store.gd").new()
 var save_menu: Control
 var save_feedback: Label
 var session_loading := false
+var loading_world := false
 var circle: Control
 var handover: Dictionary = {}
 ## Game block +0x1C (0x8009C804): the highest difficulty a finished game reached; it decides the title's difficulty rows.
@@ -48,7 +49,7 @@ var debug_achievements := false
 var flutter_fly_anytime := false
 var error_dialogue: Control
 func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_mode = Node.PROCESS_MODE_ALWAYS; process_priority = 900
 	Engine.time_scale = PAL_CLOCK
 	get_tree().auto_accept_quit = false
 	session_loading = true
@@ -177,6 +178,7 @@ func _ready() -> void:
 	save_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_page.add_child(save_feedback)
 	_apply_native_options()
+	if not OS.has_feature("web") and (OS.get_cmdline_args().has("--vr") or OS.get_cmdline_user_args().has("--vr")) and VR.available(): VR.screen_only = true; VR.start()
 	## SLES 0x80013598: at boot the title takes the highest value of the saved games.
 	for entry: Dictionary in saves.entries():
 		if not entry["empty"]: clear_difficulty = maxi(clear_difficulty, int(saves.read(entry["id"]).get("state", {}).get("native_context", {}).get("native_save_word1C", 0)))
@@ -193,6 +195,13 @@ func _ready() -> void:
 	status.hide()
 	session_loading = false
 	_show("main")
+## Tells the headset what the picture is: a full 2D picture (title, loading, opening, travel map) or the world seen from the play or a scene camera.
+func _process(_delta: float) -> void:
+	if not VR.active: return
+	var playing := is_instance_valid(gameplay); var shown := get_viewport().get_camera_3d()
+	VR.screen_only = not playing or loading_world or is_instance_valid(opening) or is_instance_valid(AssetStore.layer) and AssetStore.layer.visible or get_tree().get_first_node_in_group("vr_screen") != null
+	var mode := "scene" if playing and shown != null and shown != gameplay.player.camera else "chase"
+	if VR.follow_mode != mode: VR.set_follow(mode)
 func _play_opening(_stage: String) -> void:
 	if session_loading or opening_loading or is_instance_valid(opening): return
 	opening_loading = true
@@ -359,7 +368,7 @@ func _start_session(state: Dictionary, stage: String = "ST04", area: int = 0, co
 	if background: handover = {"loading": true}
 	else:
 		_discard_handover()
-		session_loading = true
+		session_loading = true; loading_world = true
 	if not state.is_empty():
 		stage = str(state["stage"])
 		area = int(state["area"])
@@ -493,6 +502,7 @@ func _activate_candidate(candidate: Node3D, previous: Node3D, state: Dictionary,
 	if not committing: await _resume(not OS.has_feature("web"))
 	_clear_circle()
 	if not committing: await preload("res://scripts/runner/runner_host.gd").placed(gameplay)
+	loading_world = false
 	var original_landing := false
 	if bool(state.get("entry_route", {}).get("flutter_landing", false)) and not committing:
 		original_landing = await preload("res://scripts/world/flutter/flutter_dock.gd").original(gameplay)
@@ -504,7 +514,7 @@ func _activate_candidate(candidate: Node3D, previous: Node3D, state: Dictionary,
 	gameplay.request_handover_preload()
 func _session_end(background: bool) -> void:
 	if background: handover = {}
-	else: session_loading = false; _clear_circle()
+	else: session_loading = false; loading_world = false; _clear_circle()
 func _discard_handover() -> void:
 	if handover.has("viewport") and is_instance_valid(handover["viewport"]): (handover["viewport"] as Node).queue_free()
 	handover = {}
@@ -730,6 +740,7 @@ func _input(event: InputEvent) -> void:
 		return
 	for action in ["inventory_menu", "map_menu"]:
 		if event.is_action_pressed(action): _info_hotkey(action.trim_suffix("_menu")); get_viewport().set_input_as_handled(); return
+	if event.is_action_pressed("toggle_view") and not event.is_echo() and _gameplay_free() and not get_tree().paused: custom.toggle_first_person(); get_viewport().set_input_as_handled(); return
 	if not event.is_action_pressed("debug_overlay"): return
 	if not is_instance_valid(debug_overlay): debug_overlay = preload("res://scripts/ui/hud/debug_overlay.gd").new(); debug_overlay.name = "DebugOverlay"; add_child(debug_overlay); debug_overlay.configure(self)
 	debug_overlay.toggle()

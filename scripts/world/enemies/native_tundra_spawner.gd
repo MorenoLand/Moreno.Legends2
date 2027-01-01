@@ -143,6 +143,7 @@ func _review() -> void:
 func _expired(entry: Dictionary, enemy: CharacterBody3D) -> bool:
 	var camera: Camera3D = host.player.camera; var size := host.get_viewport().get_visible_rect().size; var point := enemy.global_position
 	var screen := camera.unproject_position(point); var visible := not camera.is_position_behind(point) and screen.x / size.x * 320.0 < float(data["rules"]["offscreen_x_limit"]) and screen.y / size.y * 240.0 < float(data["rules"]["offscreen_y_limit"]) and screen.x >= 0.0 and screen.y >= 0.0
+	if VR.active: visible = preload("res://scripts/world/rendering/vr_view.gd").sees(point)
 	enemy.offscreen = not visible
 	if bool(enemy.protected) or bool(enemy.dying): entry["counter"] = int(zone["despawn_ticks"]); return false
 	var player_raw := _player_raw(); var raw := Vector3(-point.x, 0.0, point.z) * 256.0 - Vector3(player_raw.x, 0.0, player_raw.z) + Vector3(host.actors.global_position.x, 0.0, -host.actors.global_position.z) * 256.0

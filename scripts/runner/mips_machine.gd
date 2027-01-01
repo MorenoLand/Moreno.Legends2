@@ -85,6 +85,10 @@ static func warm(path: String) -> void:
 static func warmed() -> bool:
 	return warming < 0 or WorkerThreadPool.is_task_completed(warming)
 
+## The engine crashes at exit while the background compile was never collected.
+static func finish_warming() -> void:
+	if warming >= 0: WorkerThreadPool.wait_for_task_completion(warming); warming = -1
+
 ## The unit's script, compiled once; a caller that comes while another thread compiles waits for that result.
 static func _compiled(path: String) -> GDScript:
 	compiling.lock()

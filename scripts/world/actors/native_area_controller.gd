@@ -80,4 +80,4 @@ func _flame_node() -> MeshInstance3D:
 	var mesh := MeshInstance3D.new(); var quad := QuadMesh.new(); quad.size = Vector2.ONE; mesh.mesh = quad; var sprite: Dictionary = document["flame_vent"]["sprite"]
 	var material := StandardMaterial3D.new(); material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED; material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	material.albedo_texture = load("res://assets/levels/%s/%s" % [str(document["stage"]), str(sprite["file"])]) as Texture2D; material.uv1_scale = Vector3(1.0 / float(sprite["frames"]), 1.0, 1.0)
-	mesh.material_override = material; level.add_child(mesh); return mesh
+	mesh.material_override = material; level.add_child(mesh); preload("res://scripts/world/rendering/vr_view.gd").upright(mesh); return mesh

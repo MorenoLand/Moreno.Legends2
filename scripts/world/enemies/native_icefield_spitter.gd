@@ -132,6 +132,7 @@ func _dormant() -> void:
 	elif step == 2:
 		if (clock.record_flags & 128) != 0: sub = 1; step = 0; counter = 0; state_flags &= ~4
 func _on_screen() -> bool:
+	if VR.active: return preload("res://scripts/world/rendering/vr_view.gd").sees(global_position)
 	var camera: Camera3D = target.camera; var size := get_viewport().get_visible_rect().size; var point := global_position
 	if camera.is_position_behind(point): return false
 	var screen := camera.unproject_position(point)

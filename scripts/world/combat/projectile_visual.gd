@@ -1,4 +1,5 @@
 extends Node3D
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 const RAW_UNIT := 256.0
 const SEGMENT_COUNT := 16
 const SOURCE_COLORS := [Color8(255, 32, 32), Color8(32, 192, 32), Color8(160, 160, 32), Color8(32, 32, 255), Color8(240, 255, 16), Color8(248, 255, 8), Color8(240, 255, 16)]
@@ -35,9 +36,9 @@ func _process(_delta: float) -> void:
 
 func _apply_camera_orientation() -> void:
 	if not is_inside_tree(): return
-	var camera := get_viewport().get_camera_3d()
+	var camera := View.camera(self)
 	if camera == null: return
-	var basis := camera.global_basis * Basis(Vector3.BACK, source_angle)
+	var basis := View.facing(camera, global_position) * Basis(Vector3.BACK, source_angle)
 	for item in [normal_quad, additive_quad, source_glow]:
 		if is_instance_valid(item): item.global_basis = basis
 func make_quad(texture: Texture2D, color: Color, blend: int, priority: int) -> MeshInstance3D:

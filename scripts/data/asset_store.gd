@@ -42,6 +42,7 @@ func _exit_tree() -> void:
 	for task: int in pending_tasks.keys(): wait_task(task)
 	for path: String in pending_loads:
 		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: ResourceLoader.load_threaded_get(path)
+	load("res://scripts/runner/mips_machine.gd").finish_warming()
 	RuntimeLoader.release()
 func _process(delta: float) -> void:
 	if busy and request != null and state == "Downloading": progress.emit(current_group, group_done + request.get_downloaded_bytes(), group_total)

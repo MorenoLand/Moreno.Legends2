@@ -1,4 +1,5 @@
 extends Control
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 var manifest: Dictionary = {}
 var emitters: Array = []
 var fields: Array = []
@@ -13,6 +14,8 @@ var rng_state := 0
 var bound_stage := ""
 var bound_area := -1
 var bound_path := ""
+var surround: Node3D
+var immersed := false
 func _enter_tree() -> void:
 	set_process(not manifest.is_empty() and visible)
 func configure(stage: String, area: int, target_camera: Camera3D, native_context: Dictionary = {}, path: String = "res://assets/weather/manifest.json") -> void:
@@ -87,6 +90,9 @@ func _trig(angle: int, cosine: bool = false) -> int:
 	return int(manifest["trig4096"][angle & 4095][1 if cosine else 0])
 func _process(delta: float) -> void:
 	if manifest.is_empty(): set_process(false); return
+	if View.immersed() != immersed:
+		immersed = not immersed; queue_redraw()
+		if immersed and surround == null: surround = preload("res://scripts/world/rendering/vr_weather.gd").new(); surround.configure(self); add_child(surround)
 	accumulator += delta
 	var interval := 1.0 / float(manifest["tick_rate"])
 	if accumulator < interval: return
@@ -201,7 +207,7 @@ func _wrap(point: Vector3i, depth_change: int) -> Vector3i:
 		else: point.y = 10; point.x = _remainder(_short(selector) >> 3, 360) - 180; point.z = _random() & 1023
 	return point
 func _draw() -> void:
-	if size.y <= 0: return
+	if size.y <= 0 or immersed: return
 	var scale_y := size.y / 240.0
 	var scale_x := size.x / 320.0
 	for field: Dictionary in fields: draw_mesh(field["mesh"], field["texture"], Transform2D(Vector2(scale_x, 0), Vector2(0, scale_y), Vector2.ZERO))
