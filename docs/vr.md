@@ -11,7 +11,7 @@ The `VR` entries appear in the options only when a headset can be used. Without 
 
 ## Starting
 
-- **Options**: open `Options`, go to the `VR` section and set `VR` to `On`. On Windows and Linux the game starts itself again to load the headset runtime; chosen during play, VR begins with the next start instead, so no progress is lost. The setting is stored, so the next start goes straight to the headset. If the session ends by itself, the entry goes back to `Off`.
+- **Options**: open `Options`, go to the `VR` section and set `VR` to `On`. The setting is stored and OpenXR then loads with the game, so every later start goes straight to the headset; if no headset is connected at that moment, the game runs on the flat screen. Only when it is switched on in the title menu does the game restart once to load the headset runtime. Chosen during play or in a run from the editor, VR begins with the next start instead. If the session ends by itself, the entry goes back to `Off`.
 - **Command line**: start the game with `--vr`.
 - **Browser**: always start it from the options. A browser only opens a headset session from a key press, click or button press, so neither the stored setting nor a command line applies there.
 

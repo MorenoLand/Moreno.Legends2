@@ -59,10 +59,13 @@ func start() -> bool:
 	if relaunching or not available(): return false
 	if OS.has_feature("web"): return _start_web()
 	if interface.is_initialized() and not lost: _open(); return true
+	if not can_restart(): return false
 	if lost or not OS.get_cmdline_user_args().has(READY_FLAG): _relaunch()
 	else: changed.emit(false)
 	return false
 func needs_restart() -> bool: return not OS.has_feature("web") and interface != null and (lost or not interface.is_initialized())
+## A run from the editor ends with its process, so it never replaces itself.
+func can_restart() -> bool: return not EngineDebugger.is_active()
 func stop() -> void:
 	if not active: return
 	_close()

@@ -14,6 +14,7 @@ config/name="Legends"
 run/main_scene="res://scenes/main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="MorenoLand/Legends"
+config/project_settings_override="user://settings.cfg"
 config/features=PackedStringArray("26.2", "Redot")
 
 [autoload]

@@ -136,7 +136,7 @@ func _build_rows() -> void:
 	rows.append({"kind": "range", "label": "Mouse sensitivity", "min": 0.0005, "max": 0.01, "step": 0.0005, "float": true, "scale": 10000.0, "format": "%d", "help": "Adjust the mouse look speed.", "get": func(): return float(host.settings.get_value("controls", "mouse_sensitivity", 0.003)), "set": func(value): host._sensitivity_changed(float(value))})
 	if vr_rows:
 		rows.append({"kind": "heading", "label": "VR"})
-		if OS.get_name() != "Android": rows.append({"kind": "choice", "label": "VR", "choices": ["Off", "On"], "help": "Play in the headset. Chosen during play, it begins with the next start of the game." if VR.needs_restart() else "Play in the headset.", "get": func(): return int(VR.active or not OS.has_feature("web") and bool(host.settings.get_value("vr", "vr_enabled", false))), "set": func(value): _vr_changed(value == 1)})
+		if OS.get_name() != "Android": rows.append({"kind": "choice", "label": "VR", "choices": ["Off", "On"], "help": "Play in the headset. %s begins with the next start of the game." % ("Chosen during play, it" if VR.can_restart() else "It") if VR.needs_restart() else "Play in the headset.", "get": func(): return int(VR.active or not OS.has_feature("web") and bool(host.settings.get_value("vr", "vr_enabled", false))), "set": func(value): _vr_changed(value == 1)})
 		rows.append({"kind": "range", "label": "View size", "min": 0.5, "max": 2.0, "step": 0.1, "float": true, "format": "%.1f", "help": "Adjust your size in the world. Higher makes the world look smaller.", "get": func(): return float(host.settings.get_value("vr", "world_scale", 1.0)), "set": func(value): _vr_scale_changed(float(value))})
 		rows.append({"kind": "choice", "label": "Turning", "choices": ["Smooth", "Steps"], "help": "Select how the right stick turns the view.", "get": func(): return int(bool(host.settings.get_value("vr", "snap_turn", false))), "set": func(value): _vr_turn_changed(value == 1)})
 		rows.append({"kind": "action", "label": "Recentre", "help": "Face forward from where you look now.", "do": func(): VR.recenter()})
@@ -288,9 +288,13 @@ func _configure_vr() -> void:
 	VR.world_scale = float(host.settings.get_value("vr", "world_scale", 1.0))
 	VR.set_meta("snap_turn", bool(host.settings.get_value("vr", "snap_turn", false)))
 	VR.changed.connect(_vr_session_changed)
-	if bool(host.settings.get_value("vr", "vr_enabled", false)) and not OS.has_feature("web") and not VR.active and VR.available(): VR.start.call_deferred()
+	if not bool(host.settings.get_value("vr", "vr_enabled", false)) or OS.has_feature("web") or VR.active: return
+	if not VR.needs_restart(): VR.start.call_deferred()
+	elif not host.settings.has_section_key("xr", "openxr/enabled"): _store_vr("vr_enabled", true)
 func _store_vr(key: String, value: Variant) -> void:
 	host.settings.set_value("vr", key, value)
+	# The engine reads settings.cfg over its project settings at startup and loads OpenXR only then.
+	if key == "vr_enabled" and OS.get_name() in ["Windows", "Linux"]: host.settings.set_value("xr", "openxr/enabled", value)
 	host.settings.save("user://settings.cfg")
 func _vr_changed(value: bool) -> void:
 	if not value:
@@ -300,7 +304,7 @@ func _vr_changed(value: bool) -> void:
 	if VR.active: return
 	if VR.needs_restart():
 		_store_vr("vr_enabled", true)
-		if not is_instance_valid(host.gameplay): VR.start()
+		if not is_instance_valid(host.gameplay) and VR.can_restart(): VR.start()
 	elif VR.start(): _store_vr("vr_enabled", true)
 func _vr_session_changed(active: bool) -> void:
 	if active: _apply_snap_turn()
