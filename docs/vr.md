@@ -32,8 +32,8 @@ In play:
 
 | Control | Left hand | Right hand |
 | --- | --- | --- |
-| Stick | Move | Left and right turn, up opens the map, down switches the first person view |
-| Stick press | Slow walk, skating (hold) | Change the special weapon |
+| Stick | Move | Left and right turn |
+| Stick press | Slow walk, skating (hold) | First person view on or off |
 | Trigger | Special weapon | Fire |
 | Grip (hold) | Lock on | Aim with the right hand |
 | Lower face button (X / A) | Kick | Jump |

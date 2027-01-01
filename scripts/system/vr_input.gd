@@ -8,7 +8,7 @@ const HOLD_MSEC := 500
 const REPEAT_DELAY := 400
 const REPEAT_RATE := 90
 const LOST_MSEC := 500
-const PLAY := {"trigger_right": ["fire"], "trigger_left": ["special"], "grip_right": ["aim"], "grip_left": ["lock_on"], "ax_right": ["jump"], "by_right": ["interact"], "ax_left": ["kick", "fly_down"], "stick_left": ["slow_walk"], "stick_right": ["swap_special"], "flick": ["map_menu"], "flick_down": ["toggle_view"], "menu_left": ["status_menu"], "menu_right": ["status_menu"]}
+const PLAY := {"trigger_right": ["fire"], "trigger_left": ["special"], "grip_right": ["aim"], "grip_left": ["lock_on"], "ax_right": ["jump"], "by_right": ["interact"], "ax_left": ["kick", "fly_down"], "stick_left": ["slow_walk"], "stick_right": ["toggle_view"], "menu_left": ["status_menu"], "menu_right": ["status_menu"]}
 const MENU := {"trigger_right": ["cutscene_fast", "fire", KEY_PAGEDOWN], "trigger_left": ["cutscene_rewind", KEY_PAGEUP], "grip_right": [JOY_BUTTON_RIGHT_SHOULDER], "grip_left": [JOY_BUTTON_LEFT_SHOULDER], "ax_right": [KEY_ENTER], "by_right": [KEY_ESCAPE], "ax_left": ["cutscene_pause", KEY_HOME], "by_left": ["swap_special"], "menu_left": ["status_menu"], "menu_right": ["status_menu"], "up": [KEY_UP], "down": [KEY_DOWN], "left": [KEY_LEFT], "right": [KEY_RIGHT]}
 const REPEATING := [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_PAGEUP, KEY_PAGEDOWN]
 var snap_turn := false
@@ -84,7 +84,7 @@ func _process(_delta: float) -> void:
 	if playing: _long_press(now.has("by_left") and not blocked.has("by_left"), wanted)
 	_apply(wanted)
 	if not session.active: return
-	_steer(move if not get_tree().paused else Vector2.ZERO, turn if not get_tree().paused and not now.has("flick") and not now.has("flick_down") else Vector2.ZERO)
+	_steer(move if not get_tree().paused else Vector2.ZERO, turn if not get_tree().paused else Vector2.ZERO)
 	_show_aim()
 # A short press opens the inventory, a long one the pause menu, for controllers whose menu button never reaches the game.
 func _long_press(down: bool, wanted: Dictionary) -> void:
@@ -132,8 +132,6 @@ func _read(left: XRController3D, right: XRController3D, move: Vector2, turn: Vec
 				for id: String in ["ax" + side, "by" + side]:
 					if buttons.has(id): half = id
 				now[half] = true
-	if right != null and not _wand(right) and turn.y > (RELEASE if buttons.has("flick") else 0.8) and absf(turn.x) < turn.y * 0.6: now["flick"] = true
-	if right != null and not _wand(right) and turn.y < -(RELEASE if buttons.has("flick_down") else 0.8) and absf(turn.x) < -turn.y * 0.6: now["flick_down"] = true
 	# Menus take one direction at a time from whichever stick is pushed further.
 	var steer := move if move.length() >= turn.length() else turn; var across := absf(steer.x) > absf(steer.y)
 	_hold(now, "right" if steer.x > 0.0 else "left", absf(steer.x) if across else 0.0); _hold(now, "up" if steer.y > 0.0 else "down", 0.0 if across else absf(steer.y))
