@@ -30,9 +30,9 @@ func _tick() -> void:
 		bubbles.append({"drift": drift, "at": origin + Vector3((randi() & 31) - 16, (randi() & 31) - 16, (randi() & 31) - 16) / 256.0, "life": emitter["life"], "size": 1 + (randi() & 7)}); emitter["left"] -= 1
 	emitters = emitters.filter(func(emitter: Dictionary) -> bool: return int(emitter["left"]) > 0)
 	bubbles = bubbles.filter(func(bubble: Dictionary) -> bool: return int(bubble["life"]) > 0)
-	shapes.clear_surfaces(); global_transform = Transform3D.IDENTITY; var camera := get_viewport().get_camera_3d()
+	shapes.clear_surfaces(); global_transform = Transform3D.IDENTITY; var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self)
 	if bubbles.is_empty() or camera == null: return
-	var right := camera.global_basis.x; var up := camera.global_basis.y
+	var turn: Basis = preload("res://scripts/world/rendering/vr_view.gd").facing(camera, bubbles[0]["at"]); var right := turn.x; var up := turn.y
 	shapes.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for bubble in bubbles:
 		bubble["at"] += bubble["drift"] + Vector3((randi() & 255) - 128 >> 4, -((randi() & 63) - 256 >> 4), (randi() & 255) - 128 >> 4) / 256.0

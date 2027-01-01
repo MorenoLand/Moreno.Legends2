@@ -21,9 +21,9 @@ func configure(strip: String) -> void:
 	for slot in 2 * ARC_JOINTS.size(): phases.append(randi() & 63)
 func draw(skeleton: Skeleton3D, lit: Array[int], flare: bool, jam: bool, frame: int) -> void:
 	shapes.clear_surfaces(); global_transform = Transform3D.IDENTITY
-	var camera := get_viewport().get_camera_3d()
+	var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self)
 	if skeleton == null or camera == null: trails.clear(); return
-	right = camera.global_basis.x; down = -camera.global_basis.y
+	var turn: Basis = preload("res://scripts/world/rendering/vr_view.gd").facing(camera, skeleton.global_position); right = turn.x; down = -turn.y
 	if not lit.is_empty():
 		shapes.surface_begin(Mesh.PRIMITIVE_TRIANGLES, arc_material)
 		for arc in lit: _arc(arc, _joint(skeleton, ARC_JOINTS[arc][0]), _joint(skeleton, ARC_JOINTS[arc][1]))

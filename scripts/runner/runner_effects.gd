@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## Draws the GPU packets of the original effect renderer: records that hold screen coordinates go over the 3D view, mapped from the 320 x 240 frame through the projection distance and the port camera's field of view; records with a world position (dropped items, shots, sparks) become depth tested quads of the 3D view, their packets placed back along the original camera's rays at the depth of each vertex's own projection so that they keep their place in the world as the port camera moves. Textures come from the stage's video memory image.
 
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 const VRAM_WIDTH := 1024
 ## Canvas per blend: mix (opaque, and the 0.5 B + 0.5 F rate carried by the vertex alpha), add (B + F, and B + 0.25 F by the vertex alpha) and subtract (B - F).
 const BLEND := [CanvasItemMaterial.BLEND_MODE_MIX, CanvasItemMaterial.BLEND_MODE_ADD, CanvasItemMaterial.BLEND_MODE_SUB]
@@ -23,11 +24,16 @@ var batches: Array = [[], [], []]
 var world := Node3D.new()
 var instances: Array[MeshInstance3D] = []
 var materials: Dictionary = {}
+## Headset: the canvas batches that cover the whole frame are shown before the eyes instead (drawn names the ones left for the canvas), and the sky layer as textured tiles of a dome.
+var drawn: Array = [[], [], []]
+var immersed := false
+var covering := false
+var tiles: Array[MeshInstance3D] = []
 
 
 ## Without a path the layer only shows batches another one built.
 func configure(path: String, depth := 0) -> void:
-	layer = depth
+	layer = depth; process_mode = Node.PROCESS_MODE_ALWAYS
 	if path != "": vram = FileAccess.get_file_as_bytes(path)
 	for mode in 3:
 		var canvas := Control.new()
@@ -53,7 +59,7 @@ static func widen(packets: Array, aspect: float) -> Array:
 		if row.size() < 2 or width <= 0.0: continue
 		for side: float in [-1.0, 1.0]:
 			var edge: Dictionary = row.reduce(func(best: Dictionary, packet: Dictionary) -> Dictionary: return packet if (packet["vertices"][0].x - best["vertices"][0].x) * side > 0.0 else best)
-			while (edge["vertices"][0].x + width * (0.5 + 0.5 * side) - 160.0) * side < 120.0 * aspect:
+			while (edge["vertices"][0].x + width * (0.5 + 0.5 * side) - 160.0) * side < (1220.0 if View.immersed() else 120.0 * aspect):
 				var vertices: Array[Vector2] = []
 				for vertex: Vector2 in edge["vertices"]: vertices.append(vertex + Vector2(width * side, 0))
 				edge = edge.duplicate(); edge["vertices"] = vertices; result.append(edge)
@@ -240,13 +246,82 @@ func _material(batch: Dictionary) -> StandardMaterial3D:
 
 
 func show_batches(built: Array) -> void:
-	batches = built
+	batches = built; immersed = View.immersed(); drawn = built
+	if immersed and layer < 0: drawn = [[], [], []]; _show_sky()
+	elif immersed: drawn = _split_covers()
+	elif covering: covering = false; VR.set_fade(self, Color(0, 0, 0, 0))
+	if not immersed or layer >= 0:
+		for tile in tiles: tile.visible = false
 	for canvas in canvases:
 		canvas.queue_redraw()
 
 
+func _process(_delta: float) -> void:
+	if View.immersed() != immersed: show_batches(batches)
+
+
+func _exit_tree() -> void:
+	if covering: covering = false; VR.set_fade(self, Color(0, 0, 0, 0))
+
+
+## Takes the flat batches over the whole 4:3 frame (flashes and fades) out of the canvas and turns them into the headset's fade colour. An opaque cover with pictures on it is a page and stays.
+func _split_covers() -> Array:
+	var size := get_viewport().get_visible_rect().size; var frame := Rect2((size.x - size.y * 1.2) * 0.5, size.y * 0.05, size.y * 1.2, size.y * 0.9); var left: Array = [[], [], []]; var fade := Color(0, 0, 0, 0)
+	for mode in batches.size():
+		var list: Array = batches[mode]
+		for index in list.size():
+			var batch: Dictionary = list[index]; var points: PackedVector2Array = batch["points"]; var area := 0.0; var whole := 0.0
+			if batch["texture"] == null:
+				for start in range(0, points.size(), 3): whole += absf((points[start + 1] - points[start]).cross(points[start + 2] - points[start])) * 0.5
+			if whole >= frame.get_area() * 0.95:
+				for start in range(0, points.size(), 3):
+					var shape := Geometry2D.intersect_polygons(PackedVector2Array([points[start], points[start + 1], points[start + 2]]), PackedVector2Array([frame.position, Vector2(frame.end.x, frame.position.y), frame.end, Vector2(frame.position.x, frame.end.y)]))
+					for polygon: PackedVector2Array in shape:
+						var sum := 0.0
+						for corner in polygon.size(): sum += polygon[corner].cross(polygon[(corner + 1) % polygon.size()])
+						area += absf(sum) * 0.5
+			var color := Color(0, 0, 0, 0)
+			for tint: Color in batch["colors"] if area >= frame.get_area() * 0.95 else PackedColorArray(): color += tint / float((batch["colors"] as PackedColorArray).size())
+			if area < frame.get_area() * 0.95 or mode == 0 and color.a > 0.99 and index < list.size() - 1: left[mode].append(batch); continue
+			var strength := maxf(color.r, maxf(color.g, color.b)) * color.a
+			var cover := Color(color, color.a) if mode == 0 else Color(0, 0, 0, strength) if mode == 2 else Color(color.r * color.a / maxf(strength, 0.001), color.g * color.a / maxf(strength, 0.001), color.b * color.a / maxf(strength, 0.001), strength)
+			fade = fade.blend(cover)
+	if covering or fade.a > 0.0: VR.set_fade(self, fade)
+	covering = fade.a > 0.0
+	return left
+
+
+## The backdrop tiles by angle: one pixel of the frame is 1 / 384 radian from where the flat camera looks, up to half a turn to both sides; the outer rows run on to the poles.
+func _show_sky() -> void:
+	var camera := get_viewport().get_camera_3d(); var used := 0
+	if camera != null:
+		var size := get_viewport().get_visible_rect().size; var forward := -camera.global_basis.z.normalized(); var yaw := atan2(forward.x, -forward.z); var pitch := asin(clampf(forward.y, -1.0, 1.0)); var ratio := 2.0 * tan(deg_to_rad(camera.fov) * 0.5) / size.y
+		var top := INF; var bottom := -INF
+		for list: Array in batches:
+			for batch: Dictionary in list:
+				for point: Vector2 in batch["points"]: top = minf(top, point.y); bottom = maxf(bottom, point.y)
+		for mode in batches.size():
+			for batch: Dictionary in batches[mode]:
+				if used == tiles.size(): tiles.append(View.sky_surface(self, -110, mode))
+				var tile := tiles[used]; used += 1; var points: PackedVector2Array = batch["points"]; var colors: PackedColorArray = batch["colors"]; var uvs: PackedVector2Array = batch["uvs"]; var surface := SurfaceTool.new(); surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+				View.set_sky_blend(tile, mode); View.set_sky_texture(tile, batch["texture"]); (tile.material_override as ShaderMaterial).render_priority = mini(used - 111, -1)
+				var place := func(index: int, elevation: float) -> void:
+					surface.set_color(colors[index])
+					if not uvs.is_empty(): surface.set_uv(uvs[index])
+					surface.add_vertex(View.direction(yaw + clampf((points[index].x - size.x * 0.5) * ratio, -PI, PI), elevation))
+				for start in range(0, points.size(), 3):
+					for index in range(start, start + 3): place.call(index, clampf(pitch - (points[index].y - size.y * 0.5) * ratio, -1.5, 1.5))
+					for edge: Array in [[top, 1.5], [bottom, -1.5]]:
+						var ends := range(start, start + 3).filter(func(index: int) -> bool: return absf(points[index].y - float(edge[0])) < 0.5)
+						if ends.size() != 2: continue
+						var low := clampf(pitch - (float(edge[0]) - size.y * 0.5) * ratio, -1.5, 1.5)
+						for corner: Array in [[ends[0], low], [ends[1], low], [ends[0], edge[1]], [ends[1], low], [ends[0], edge[1]], [ends[1], edge[1]]]: place.call(corner[0], corner[1])
+				tile.mesh = surface.commit(); tile.visible = true
+	for index in range(used, tiles.size()): tiles[index].visible = false
+
+
 func _draw_mode(canvas: Control, mode: int) -> void:
-	for batch: Dictionary in batches[mode]:
+	for batch: Dictionary in drawn[mode]:
 		var texture: Texture2D = batch["texture"]
 		RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), batch["indices"], batch["points"], batch["colors"], batch["uvs"], PackedInt32Array(), PackedFloat32Array(), texture.get_rid() if texture != null else RID())
 

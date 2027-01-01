@@ -925,7 +925,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif is_instance_valid(nearest_npc) and preload("res://scripts/world/actors/native_interaction.gd").is_examine(nearest_npc): get_viewport().set_input_as_handled(); preload("res://scripts/world/actors/native_interaction.gd").examine(self, nearest_npc)
 		elif is_instance_valid(nearest_npc): get_viewport().set_input_as_handled(); _talk_to_npc(nearest_npc)
 		elif not nearest_door.is_empty(): get_viewport().set_input_as_handled(); _use_door(nearest_door)
-		elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and player.use_special(): get_viewport().set_input_as_handled()
+		elif (VR.active or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and player.use_special(): get_viewport().set_input_as_handled()
 func _physics_process(_delta: float) -> void:
 	if Engine.is_editor_hint() or not preparation_finished or not playable: return
 	if room_transfer_pending: return
@@ -970,7 +970,7 @@ func _physics_process(_delta: float) -> void:
 		if not loading: room_stream.prefetch_near(player.global_position)
 		previous_player_position = player.global_position
 		has_previous_player_position = true
-	game_hud.set_aiming((player.aiming or player.first_person) and player.camera.current and not native_scenes.active and not bool(dialogue_box.get("active")) and not loading)
+	game_hud.set_aiming(not VR.active and (player.aiming or player.first_person) and player.camera.current and not native_scenes.active and not bool(dialogue_box.get("active")) and not loading)
 	game_hud.boss_blocked = native_scenes.active or bool(dialogue_box.get("active")) or loading
 	var lock_target: Node3D = null
 	if is_instance_valid(player.lock_on) and is_instance_valid(player.lock_on.get("target")): lock_target = player.lock_on.target

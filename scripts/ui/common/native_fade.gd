@@ -33,6 +33,9 @@ func request(code: int, retain_mode: bool = false) -> bool:
 	if code == 0xFF: return true
 	profile = manifest_cache.get("profiles", {}).get("0x%02X" % code, {})
 	if profile.is_empty(): push_error("Unbound native fade code0x%02X" % code); return false
+	if VR.active and not VR.screen_only and (str(profile.get("kind", "")) == "wipe" or bool(profile.get("feedback", false))):
+		var reveal := str(profile.get("kind", "")) == "wipe" or str(profile.get("direction", "cover")) == "reveal"; wipe_held = false
+		profile = {"blend": profile.get("blend", "subtract"), "direction": "reveal" if reveal else "cover", "initial_rgb8": 255 if reveal else 0, "step_rgb8": -16 if reveal else 16, "visible_ticks": 16, "busy_settle_ticks": 1, "tick_rate": 25}
 	var token := generation; keep_mode = retain_mode; tick = 0; settle = int(profile["busy_settle_ticks"]); visual_finished = false; elapsed = 0.0
 	effect.set_shader_parameter("additive", str(profile.get("blend", "subtract")) == "add"); effect.set_shader_parameter("feedback", bool(profile.get("feedback", false))); effect.set_shader_parameter("wipe", false)
 	if str(profile.get("kind", "")) == "wipe":
@@ -66,6 +69,7 @@ func hold_wipe(code: int) -> void:
 	# Freezes the current frame and keeps showing it (the strip is empty) until request(code) starts the wipe.
 	clear()
 	if DisplayServer.get_name() == "headless" or not manifest_cache.get("profiles", {}).has("0x%02X" % code): return
+	if VR.active and not VR.screen_only: hold(); return
 	profile = manifest_cache["profiles"]["0x%02X" % code]
 	if not await _freeze(generation): return
 	effect.set_shader_parameter("wipe", true); effect.set_shader_parameter("wipe_strip", Vector2.ZERO); wipe_held = true; show()
@@ -90,6 +94,8 @@ func native_tick() -> void:
 		if str(profile.get("direction", "cover")) == "reveal": hide()
 		done.emit(true)
 func _process(delta: float) -> void:
+	if canvas != null: canvas.visible = not (VR.active and not VR.screen_only)
+	if VR.active and effect != null: VR.set_fade(self, Color(Color.WHITE if effect.get_shader_parameter("additive") == true else Color.BLACK, float(shade) / 255.0 if is_visible_in_tree() and not bool(profile.get("feedback", false)) else 0.0))
 	if manual or not busy: return
 	elapsed += delta * float(profile.get("tick_rate", 25)) * float(maxi(Playback.speed, 0))  # follows a scene's fast forward and pause
 	while elapsed >= 1.0 and busy: elapsed -= 1.0; native_tick()

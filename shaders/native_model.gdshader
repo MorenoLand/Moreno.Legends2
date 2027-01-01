@@ -55,14 +55,14 @@ void vertex() {
 	native_source_face_order = UV2.x;
 	portal_world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	native_vertex_rgb = clamp(COLOR.rgb * color_scale + light_rgb - 128.0, vec3(0.0), vec3(255.0));
-	native_palette_layer = 0.0;
+	native_palette_layer = 0.0; bool stereo = dot(EYE_OFFSET, EYE_OFFSET) > 0.0;
 	if (native_palette_enabled && CUSTOM3.w > 0.5) {
-		float depth = max(max(-(MODELVIEW_MATRIX * vec4(CUSTOM0.xyz, 1.0)).z, -(MODELVIEW_MATRIX * vec4(CUSTOM1.xyz, 1.0)).z), max(-(MODELVIEW_MATRIX * vec4(CUSTOM2.xyz, 1.0)).z, -(MODELVIEW_MATRIX * vec4(CUSTOM3.xyz, 1.0)).z));
+		float depth = stereo ? max(max(length((MODELVIEW_MATRIX * vec4(CUSTOM0.xyz, 1.0)).xyz), length((MODELVIEW_MATRIX * vec4(CUSTOM1.xyz, 1.0)).xyz)), max(length((MODELVIEW_MATRIX * vec4(CUSTOM2.xyz, 1.0)).xyz), length((MODELVIEW_MATRIX * vec4(CUSTOM3.xyz, 1.0)).xyz))) : max(max(-(MODELVIEW_MATRIX * vec4(CUSTOM0.xyz, 1.0)).z, -(MODELVIEW_MATRIX * vec4(CUSTOM1.xyz, 1.0)).z), max(-(MODELVIEW_MATRIX * vec4(CUSTOM2.xyz, 1.0)).z, -(MODELVIEW_MATRIX * vec4(CUSTOM3.xyz, 1.0)).z));
 		int sz = clamp(int(floor(max(depth, 0.0) * 256.0 * float(1 << native_depth_cue_shift))), 0, 65535);
 		native_palette_layer = float(native_palette_offsets[clamp(sz >> native_palette_bucket_shift, 0, 31)]);
 	}
 	if (native_depth_cue_enabled) {
-		int sz = clamp(int(floor(max(-(VIEW_MATRIX * vec4(portal_world_position, 1.0)).z, 0.0) * 256.0 * float(1 << native_depth_cue_shift))), 0, 65535);
+		int sz = clamp(int(floor((stereo ? length((VIEW_MATRIX * vec4(portal_world_position, 1.0)).xyz) : max(-(VIEW_MATRIX * vec4(portal_world_position, 1.0)).z, 0.0)) * 256.0 * float(1 << native_depth_cue_shift))), 0, 65535);
 		int ir0 = sz >> native_depth_cue_shift;
 		ivec3 active = ivec3(round(native_vertex_rgb));
 		ivec3 far_rgb = ivec3(native_far_color);
@@ -96,7 +96,7 @@ void fragment() {
 	}
 	if (doorway_aperture_enabled) {
 		// Doorway depth walls exist only for the view through the opening; hide them wherever the eye ray does not enter through the nearer mouth.
-		vec3 eye_point = INV_VIEW_MATRIX[3].xyz; bool along_x = doorway_aperture_axis == 0; float eye_depth = along_x ? eye_point.x : eye_point.z;
+		vec3 eye_point = (INV_VIEW_MATRIX * vec4(EYE_OFFSET, 1.0)).xyz; bool along_x = doorway_aperture_axis == 0; float eye_depth = along_x ? eye_point.x : eye_point.z;
 		if (eye_depth < doorway_aperture_depths.x || eye_depth > doorway_aperture_depths.y) {
 			float mouth = eye_depth < doorway_aperture_depths.x ? doorway_aperture_depths.x : doorway_aperture_depths.y; float span = (along_x ? portal_world_position.x : portal_world_position.z) - eye_depth;
 			if (abs(span) < 0.000001) { discard; }
@@ -104,7 +104,7 @@ void fragment() {
 			if (abs(along_x ? crossing.z - doorway_aperture_center.z : crossing.x - doorway_aperture_center.x) > doorway_aperture_half.x - 0.002 || abs(crossing.y - doorway_aperture_center.y) > doorway_aperture_half.y - 0.002) { discard; }
 		}
 	}
-	bool aperture_required = false; bool aperture_visible = false; vec3 eye = INV_VIEW_MATRIX[3].xyz;
+	bool aperture_required = false; bool aperture_visible = false; vec3 eye = (INV_VIEW_MATRIX * vec4(EYE_OFFSET, 1.0)).xyz;
 	for (int i = 0; i < room_clip_count; i++) {
 		if (!room_clip_view_gate[i] && !room_clip_view_cut[i]) { continue; }
 		vec4 plane = room_clip_planes[i]; float eye_distance = dot(vec4(eye, 1.0), plane); bool view_gate = room_clip_view_gate[i] || (room_clip_view_cut[i] && eye_distance < 0.0);
@@ -128,11 +128,11 @@ void fragment() {
 			if (lateral < bounds.x || lateral > bounds.y || portal_world_position.y < bounds.z || portal_world_position.y > bounds.w || normal_distance < depths.x || normal_distance > depths.y) { continue; }
 		}
 		if (room_clip_aperture[i]) {
-			float eye_side = dot(vec4(INV_VIEW_MATRIX[3].xyz, 1.0), room_clip_planes[i]);
+			float eye_side = dot(vec4(eye, 1.0), room_clip_planes[i]);
 			if (eye_side >= 0.0) {
 				float span = eye_side - normal_distance;
 				if (abs(span) < 0.000001) { continue; }
-				vec3 crossing = mix(INV_VIEW_MATRIX[3].xyz, portal_world_position, eye_side / span); float lateral = dot(crossing.xz, vec2(-room_clip_planes[i].z, room_clip_planes[i].x)); vec4 bounds = room_clip_bounds[i];
+				vec3 crossing = mix(eye, portal_world_position, eye_side / span); float lateral = dot(crossing.xz, vec2(-room_clip_planes[i].z, room_clip_planes[i].x)); vec4 bounds = room_clip_bounds[i];
 				if (eye_side / span > 1.0 || lateral < bounds.x || lateral > bounds.y || crossing.y < bounds.z || crossing.y > bounds.w) { continue; }
 			}
 		}

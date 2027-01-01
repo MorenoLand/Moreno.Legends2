@@ -280,14 +280,14 @@ func _floor() -> int:
 	return 1
 func _draw_flame() -> void:
 	var mesh := flame.mesh as ImmediateMesh; mesh.clear_surfaces()
-	var camera := get_viewport().get_camera_3d()
+	var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self)
 	if not burning() or camera == null or atlas == null: return
 	var frames: Array = mission["fire"]["effects"]["6"]["subtypes"][0]["frames"]; var frame: Dictionary = frames[flame_frame]
 	if frame.get("atlas_id") == null: return
 	var source: Dictionary = mission["fire"]["atlas_frames"][int(frame["atlas_id"])]; var uv: Array = source["uv"]
 	var center := hit_center
 	if skeleton != null and skeleton.get_bone_count() > int(profile["flame"]["bone"]): center = skeleton.to_global(skeleton.get_bone_global_pose(int(profile["flame"]["bone"])).origin) + Vector3.UP * float(-int(profile["flame"]["bone_offset_y_raw"])) / 256.0
-	var half := float(strength >> int(profile["flame"]["size_shift"])) / 512.0; var right := camera.global_basis.x * half; var up := camera.global_basis.y * half; var size := atlas.get_size()
+	var half := float(strength >> int(profile["flame"]["size_shift"])) / 512.0; var turn: Basis = preload("res://scripts/world/rendering/vr_view.gd").facing(camera, center); var right := turn.x * half; var up := turn.y * half; var size := atlas.get_size()
 	var rect := Rect2(float(uv[0]) / size.x, float(uv[1]) / size.y, float(uv[2]) / size.x, float(uv[3]) / size.y)
 	var corners := [center - right + up, center + right + up, center - right - up, center + right - up]; var uvs := [rect.position, Vector2(rect.end.x, rect.position.y), Vector2(rect.position.x, rect.end.y), rect.end]
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)

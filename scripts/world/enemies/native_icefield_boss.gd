@@ -124,6 +124,7 @@ func _register_hits() -> void:
 	for hit in get_world_3d().direct_space_state.intersect_shape(query):
 		if hit["collider"] == target: contact_hit.emit(self, int(attributes[1]), 0xA0000); return
 func _on_screen() -> bool:
+	if VR.active: return preload("res://scripts/world/rendering/vr_view.gd").sees(global_position)
 	var camera := get_viewport().get_camera_3d()
 	if camera == null: return true
 	return not camera.is_position_behind(global_position) and get_viewport().get_visible_rect().has_point(camera.unproject_position(global_position))

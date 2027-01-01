@@ -1,4 +1,5 @@
 extends Node3D
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 signal contact_hit(damage: int)
 var mission: Dictionary = {}
 var spec: Dictionary = {}
@@ -63,7 +64,7 @@ func _physics_process(delta: float) -> void:
 func _tick() -> void:
 	smoke_tick += 1
 	if flash >= 0:
-		if flash < int(spec["flash"]["end_below"]): flash = -1; flash_rect.visible = false
+		if flash < int(spec["flash"]["end_below"]): flash = -1; _show_flash()
 		else: flash -= int(spec["flash"]["decay"]); _show_flash()
 	var index := 0
 	while index < flames.size():
@@ -84,7 +85,9 @@ func _tick() -> void:
 		if int(particle["count"]) >= 0: index += 1
 		else: _smoke_face(0); smoke.remove_at(index)
 func _show_flash() -> void:
-	flash_rect.color = Color8(flash, flash, flash); flash_rect.visible = flash > 0
+	flash_rect.color = Color8(maxi(flash, 0), maxi(flash, 0), maxi(flash, 0)); flash_rect.visible = flash > 0 and not View.immersed()
+	if VR.active: VR.set_fade(self, Color(1.0, 1.0, 1.0, float(maxi(flash, 0)) / 255.0 if View.immersed() else 0.0))
+func _exit_tree() -> void: if VR.active: VR.set_fade(self, Color(1.0, 1.0, 1.0, 0.0))
 func _move(particle: Dictionary, gravity: int) -> void:
 	var table: int = (int(particle["yaw"]) + 0x800) & 4095; var pos: Vector3i = particle["pos"]; var speed := int(particle["speed"]); particle["vel"] = int(particle["vel"]) + gravity
 	particle["pos"] = pos + Vector3i((int(trig[table][0]) * speed) >> 12, int(particle["vel"]) >> 4, (int(trig[table][1]) * speed) >> 12)
@@ -112,16 +115,16 @@ func _smoke_face(frame: int) -> void:
 	if not is_instance_valid(player) or not player.player_model.visible: return
 	for material: ShaderMaterial in player_faces: material.set_shader_parameter("uv_word", (frame % 4) * 64 | ((frame / 4) * 51) << 8)
 func _draw_smoke() -> void:
-	var mesh := smoke_mesh.mesh as ImmediateMesh; mesh.clear_surfaces(); var camera := get_viewport().get_camera_3d()
+	var mesh := smoke_mesh.mesh as ImmediateMesh; mesh.clear_surfaces(); var camera := View.camera(self)
 	if smoke.is_empty() or camera == null: return
 	_smoke_face(int(mission["fire"]["global_smoke"]["face_frame"]))
 	var profile: Dictionary = mission["fire"]["global_smoke"]; var color_step: Array = profile["color_step"]; mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for particle: Dictionary in smoke:
 		var count := int(particle["count"])
 		if count < 2: continue
-		var base: Vector3i = particle["pos"]; var previous := _global(base); var previous_half := camera.global_basis.x * float(profile["width_raw"]) / 256.0; var previous_tint := Color(float(color_step[0]) * count / 255.0, float(color_step[1]) * count / 255.0, float(color_step[2]) * count / 255.0)
+		var base: Vector3i = particle["pos"]; var previous := _global(base); var turn := View.facing(camera, previous); var previous_half := turn.x * float(profile["width_raw"]) / 256.0; var previous_tint := Color(float(color_step[0]) * count / 255.0, float(color_step[1]) * count / 255.0, float(color_step[2]) * count / 255.0)
 		for index in range(count - 1):
-			var distance := index << int(profile["wave_distance_shift"]); var angle := (int(particle["angle"]) - ((smoke_tick + count - index) << int(profile["wave_tick_shift"]))) & 4095; var point := base + Vector3i((distance * int(trig[angle][0])) >> int(profile["wave_sine_shift"]), -distance * int(particle["rise"]), (distance * int(trig[angle][1])) >> int(profile["wave_sine_shift"])); var center := _global(point); var half := camera.global_basis.x * float((index + 2) * int(profile["width_raw"])) / 256.0; var tint := Color(float(color_step[0]) * (count - index - 1) / 255.0, float(color_step[1]) * (count - index - 1) / 255.0, float(color_step[2]) * (count - index - 1) / 255.0)
+			var distance := index << int(profile["wave_distance_shift"]); var angle := (int(particle["angle"]) - ((smoke_tick + count - index) << int(profile["wave_tick_shift"]))) & 4095; var point := base + Vector3i((distance * int(trig[angle][0])) >> int(profile["wave_sine_shift"]), -distance * int(particle["rise"]), (distance * int(trig[angle][1])) >> int(profile["wave_sine_shift"])); var center := _global(point); var half := turn.x * float((index + 2) * int(profile["width_raw"])) / 256.0; var tint := Color(float(color_step[0]) * (count - index - 1) / 255.0, float(color_step[1]) * (count - index - 1) / 255.0, float(color_step[2]) * (count - index - 1) / 255.0)
 			for side in [-1.0, 1.0]:
 				var points := [previous + previous_half * side, previous, center + half * side, center]; var colors := [Color.BLACK, previous_tint, Color.BLACK, tint]
 				for corner in [0, 1, 2, 2, 1, 3]: mesh.surface_set_color(colors[corner]); mesh.surface_add_vertex(points[corner])
@@ -129,7 +132,7 @@ func _draw_smoke() -> void:
 	mesh.surface_end()
 func _draw(node: MeshInstance3D, list: Array[Dictionary], effect: String, by_subtype: bool) -> void:
 	var mesh := node.mesh as ImmediateMesh; mesh.clear_surfaces()
-	var camera := get_viewport().get_camera_3d()
+	var camera := View.camera(self)
 	if list.is_empty() or camera == null or atlas == null: return
 	var texture_size := atlas.get_size(); var subtypes: Array = mission["fire"]["effects"][effect]["subtypes"]
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -137,8 +140,8 @@ func _draw(node: MeshInstance3D, list: Array[Dictionary], effect: String, by_sub
 		var frame: Dictionary = subtypes[int(particle["sub"]) if by_subtype else 0]["frames"][int(particle["frame"])]
 		if frame.get("atlas_id") == null: continue
 		var uv: Array = mission["fire"]["atlas_frames"][int(frame["atlas_id"])]["uv"]; var rect := Rect2(float(uv[0]) / texture_size.x, float(uv[1]) / texture_size.y, float(uv[2]) / texture_size.x, float(uv[3]) / texture_size.y)
-		var angle := float(int(particle["rot"]) * 16) * TAU / 4096.0; var half := float(particle["size"]) / 512.0; var right := (camera.global_basis.x * cos(angle) + camera.global_basis.y * sin(angle)) * half; var up := (camera.global_basis.y * cos(angle) - camera.global_basis.x * sin(angle)) * half
-		var center := _global(particle["pos"]); var rgb: Array = frame["rgb"]; var tint := Color(float(rgb[0]) / 128.0, float(rgb[1]) / 128.0, float(rgb[2]) / 128.0)
+		var center := _global(particle["pos"]); var turn := View.facing(camera, center); var angle := float(int(particle["rot"]) * 16) * TAU / 4096.0; var half := float(particle["size"]) / 512.0; var right := (turn.x * cos(angle) + turn.y * sin(angle)) * half; var up := (turn.y * cos(angle) - turn.x * sin(angle)) * half
+		var rgb: Array = frame["rgb"]; var tint := Color(float(rgb[0]) / 128.0, float(rgb[1]) / 128.0, float(rgb[2]) / 128.0)
 		var corners := [center - right + up, center + right + up, center - right - up, center + right - up]; var uvs := [rect.position, Vector2(rect.end.x, rect.position.y), Vector2(rect.position.x, rect.end.y), rect.end]
 		for corner in [0, 1, 2, 2, 1, 3]: mesh.surface_set_color(tint); mesh.surface_set_uv(uvs[corner]); mesh.surface_add_vertex(corners[corner])
 	mesh.surface_end()

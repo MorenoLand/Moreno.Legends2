@@ -328,6 +328,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera_pivot.rotation.x = clampf(camera_pivot.rotation.x + event.relative.y * mouse_sensitivity * (1.0 if inverse_mouse_y else -1.0), deg_to_rad(-85.0 if first_person else -55.0), deg_to_rad(85.0 if first_person else 25.0))
 		camera_pivot.rotation.z = 0.0
 
+func controls_ready() -> bool: return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or VR.active
 func _physics_process(delta: float) -> void:
 	soft_ground_ticks = maxi(0, soft_ground_ticks - 1); ice_slip_ticks = maxi(0, ice_slip_ticks - 1)
 	if skate_sub >= 0 and (not scripted_walk.is_empty() or not interaction_role.is_empty() or input_blocker.is_valid() and input_blocker.call() or not ledge_phase.is_empty() or holder != null or not roll_phase.is_empty()): _end_skate()
@@ -338,20 +339,20 @@ func _physics_process(delta: float) -> void:
 	if not ledge_phase.is_empty(): _update_ledge(delta); _update_camera(delta); return
 	if holder != null: _update_hold(delta); _update_camera(delta); return
 	if not roll_phase.is_empty(): _update_roll(delta); _update_camera(delta); return
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and (Input.is_action_just_pressed("special") or active_special() == 15 and Input.is_action_just_pressed("fire")): use_special()
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_just_pressed("kick") and skate_sub < 0: kick()
-	lock_on.update(delta, combat_allowed and hurt_phase.is_empty() and not is_instance_valid(carried_actor) and (Input.is_action_pressed("lock_on") or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and (buster_auto_lock and buster_allowed and active_special() == 0 or special_auto_lock and active_special() != 0) and (Input.is_action_pressed("fire") or Input.is_action_pressed("aim"))))
+	if controls_ready() and (Input.is_action_just_pressed("special") or active_special() == 15 and Input.is_action_just_pressed("fire")): use_special()
+	if controls_ready() and Input.is_action_just_pressed("kick") and skate_sub < 0: kick()
+	lock_on.update(delta, combat_allowed and hurt_phase.is_empty() and not is_instance_valid(carried_actor) and (Input.is_action_pressed("lock_on") or controls_ready() and (buster_auto_lock and buster_allowed and active_special() == 0 or special_auto_lock and active_special() != 0) and (Input.is_action_pressed("fire") or Input.is_action_pressed("aim"))))
 	if not special_action.is_empty(): _end_skate(); return
 	if locked_target != null and not is_instance_valid(locked_target): locked_target = null
 	shot_timer = maxf(shot_timer - delta * CLIP_RATE, 0.0)
 	shot_pose = maxf(shot_pose - delta * CLIP_RATE, 0.0)
 	hurt_immunity = maxf(hurt_immunity - delta, 0.0)
 	_update_hurt(delta)
-	aiming = combat_allowed and buster_allowed and not is_instance_valid(carried_actor) and hurt_phase.is_empty() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("aim")
+	aiming = combat_allowed and buster_allowed and not is_instance_valid(carried_actor) and hurt_phase.is_empty() and controls_ready() and Input.is_action_pressed("aim")
 	_sync_buster()
 	_sync_outfit()
 	_update_skate(delta)
-	var firing := combat_allowed and buster_allowed and active_special() != 15 and not is_instance_valid(carried_actor) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("fire")
+	var firing := combat_allowed and buster_allowed and active_special() != 15 and not is_instance_valid(carried_actor) and controls_ready() and Input.is_action_pressed("fire")
 	if not hurt_phase.is_empty(): firing = false
 	if firing and Input.is_action_just_pressed("fire"): pending_shot = true
 	if firing or pending_shot:
@@ -362,9 +363,10 @@ func _physics_process(delta: float) -> void:
 	elif shot_pose <= 0: gun_pose_active = false
 	if skate_sub < 0: camera_pivot.rotation.y -= Input.get_axis("turn_left", "turn_right") * _turn_rate(delta) * delta
 	var input_vector := Vector2(Input.get_axis("strafe_left", "strafe_right"), Input.get_axis("move_back", "move_forward")) if health >= 0 else Vector2.ZERO
-	var forward := -camera_pivot.global_basis.z
+	var walk_basis: Basis = VR.head.global_basis if VR.active and first_person else camera_pivot.global_basis
+	var forward := -walk_basis.z
 	forward.y = 0.0
-	var right := camera_pivot.global_basis.x
+	var right := walk_basis.x
 	right.y = 0.0
 	var direction := (right.normalized() * input_vector.x + forward.normalized() * input_vector.y).normalized()
 	slow_walking = Input.is_action_pressed("slow_walk")
@@ -415,7 +417,7 @@ func _physics_process(delta: float) -> void:
 		landed.emit()
 	_update_camera(delta)
 	if skate_sub >= 0: player_model.rotation.y = skate_yaw
-	elif aiming and direction.length_squared() <= 0.001 and not lock_on.locked(): player_model.rotation.y += clampf(wrapf(camera.global_rotation.y - player_model.rotation.y, -PI, PI), -4.5 * delta, 4.5 * delta)
+	elif aiming and direction.length_squared() <= 0.001 and not lock_on.locked(): player_model.rotation.y += clampf(wrapf(aim_view().basis.get_euler().y - player_model.rotation.y, -PI, PI), -4.5 * delta, 4.5 * delta)
 	elif direction.length_squared() > 0.001 and not lock_on.locked() and hurt_phase.is_empty(): player_model.rotation.y = lerp_angle(player_model.rotation.y, atan2(-direction.x, -direction.z), minf(delta * 12.0, 1.0))
 	var arm_role := "shoot_alternate_upper" if not grounded or (direction.length_squared() > 0.001 and not slow_walking) else "shoot_upper"
 	var arm_name := str(animation_roles.get(arm_role, animation_roles.get("shoot_upper", "")))
@@ -591,6 +593,7 @@ func get_lift_target() -> CharacterBody3D:
 	return nearest
 func _native_look_pitch() -> int:
 	if lock_on.locked() or Input.is_action_pressed("lock_on"): return lock_on.pitch
+	if _hand_pose() != null: return clampi(roundi(-aim_view().basis.get_euler().x * 4096.0 / TAU), -0x200, 0x200)
 	return clampi(roundi(-(camera_pivot.rotation.x - deg_to_rad(-12.0)) * 4096.0 / TAU), -0x200, 0x200)
 func kick() -> bool:
 	if not combat_allowed or not hurt_phase.is_empty() or not interaction_role.is_empty() or not special_action.is_empty() or special_actions.is_empty() or is_instance_valid(carried_actor) or not is_on_floor(): return false
@@ -659,7 +662,7 @@ func _kick_contact() -> void:
 			actor.receive_hit(int(special_actions["kick"]["damage"]), int(special_actions["kick"]["source_flags"]), -player_model.global_basis.z)
 func _update_look(delta: float) -> void:
 	if upper_modifier == null: return
-	var relative := wrapf(camera.global_rotation.y - player_model.rotation.y, -PI, PI)
+	var relative := wrapf(aim_view().basis.get_euler().y - player_model.rotation.y, -PI, PI)
 	if is_instance_valid(locked_target):
 		var offset := locked_target.global_position - global_position
 		relative = wrapf(atan2(-offset.x, -offset.z) - player_model.rotation.y, -PI, PI)
@@ -674,10 +677,23 @@ func _update_look(delta: float) -> void:
 		look_head_units = clampi(head_goal, look_head_units - 256, look_head_units + 256)
 	upper_modifier.set_source_aim_angles(look_root_units, look_head_units)
 	upper_modifier.track_target = gun_pose_active or is_instance_valid(locked_target)
-	if upper_modifier.track_target: upper_modifier.aim_target = _aim_point() if aiming or is_instance_valid(locked_target) else global_position + Vector3.UP * body_height * 0.7 - camera.global_basis.z * 80.0
+	if upper_modifier.track_target: upper_modifier.aim_target = _aim_point() if aiming or is_instance_valid(locked_target) else global_position + Vector3.UP * body_height * 0.7 - aim_view().basis.z * 80.0
+func _hand_pose() -> XRPose:
+	if not (aiming or first_person) or is_instance_valid(locked_target): return null
+	return _tracked_hand()
+func _tracked_hand() -> XRPose:
+	if not VR.active or not is_instance_valid(VR.right) or not is_instance_valid(VR.origin): return null
+	var tracker := XRServer.get_tracker(VR.right.tracker) as XRPositionalTracker; var pose: XRPose = tracker.get_pose(&"aim") if tracker != null else null
+	return pose if pose != null and pose.has_tracking_data else null
+## Free aim view: the camera, or in VR the right controller within the camera's own pitch limits.
+func aim_view() -> Transform3D:
+	var pose := _hand_pose()
+	if pose == null: return camera.global_transform
+	var hand := VR.origin.global_transform * pose.get_adjusted_transform(); var angles := hand.basis.orthonormalized().get_euler()
+	return Transform3D(Basis.from_euler(Vector3(clampf(angles.x, deg_to_rad(-85.0 if first_person else -55.0), deg_to_rad(85.0 if first_person else 25.0)), angles.y, 0.0)), hand.origin)
 func _aim_point() -> Vector3:
-	var ray_start := camera.global_position
-	var direction: Vector3 = (lock_on.lock_point(locked_target) - ray_start).normalized() if is_instance_valid(locked_target) else -camera.global_basis.z
+	var view := aim_view(); var ray_start := view.origin
+	var direction: Vector3 = (lock_on.lock_point(locked_target) - ray_start).normalized() if is_instance_valid(locked_target) else -view.basis.z
 	var chest := global_position + Vector3.UP * body_height * 0.7
 	var distance := maxf((chest - ray_start).dot(direction), 0.0) + body_height * 0.45
 	var end: Vector3 = ray_start + direction * 80.0
@@ -1061,7 +1077,7 @@ func _configure_first_person_arm() -> void:
 			material.set_shader_parameter("hidden_face_range", Vector2(-1.0, -1.0)); first_person_arm_materials.append([source_material, material]); arm_mesh.surface_set_material(arm_mesh.get_surface_count() - 1, material)
 		if arm_mesh.get_surface_count() == 0: continue
 		var mesh := MeshInstance3D.new(); mesh.mesh = arm_mesh; mesh.skin = source.skin; mesh.layers = 1 << 18; mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; first_person_arm.add_child(mesh); mesh.skeleton = mesh.get_path_to(first_person_arm_skeleton)
-	first_person_source_skeleton.skeleton_updated.connect(_update_first_person_arm)
+	first_person_source_skeleton.skeleton_updated.connect(_update_first_person_arm); VR.placed.connect(_hold_first_person_arm)
 func _update_first_person_arm(force: bool = false) -> void:
 	if first_person_arm == null or not first_person_arm.visible and not force: return
 	for pair: Array in first_person_arm_materials:
@@ -1071,6 +1087,15 @@ func _update_first_person_arm(force: bool = false) -> void:
 	var barrel := first_person_arm_skeleton.transform.basis * -first_person_arm_skeleton.get_bone_global_pose(first_person_arm_skeleton.find_bone("Bone_06")).basis.y
 	first_person_arm.basis = Basis(Quaternion(barrel.normalized(), Vector3.FORWARD))
 	first_person_arm.position = Vector3(-body_height * 0.18, -body_height * 0.2, -body_height * 0.12) - first_person_arm.basis * shoulder
+	_hold_first_person_arm()
+## In VR the barrel lies along the right controller, with its muzzle at the hand.
+func _hold_first_person_arm() -> void:
+	if not first_person or first_person_arm == null or first_person_muzzle_node == null: return
+	var pose := _tracked_hand()
+	if pose == null: return
+	var hand := VR.origin.global_transform * pose.get_adjusted_transform(); var barrel := first_person_arm_skeleton.transform.basis * -first_person_arm_skeleton.get_bone_global_pose(first_person_arm_skeleton.find_bone("Bone_06")).basis.y
+	first_person_arm.global_basis = hand.basis.orthonormalized() * Basis(Quaternion(barrel.normalized(), Vector3.FORWARD))
+	first_person_arm.global_position = hand.origin - first_person_arm.global_basis * (first_person_arm_skeleton.transform * first_person_arm_skeleton.get_bone_global_pose(first_person_muzzle_bone) * first_person_muzzle_node.position)
 func set_camera_shot(point: Vector3) -> void:
 	camera_shot = point
 	if not point.is_finite():

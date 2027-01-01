@@ -1,4 +1,5 @@
 extends Node
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 static var trig: Array = []
 var source: Node3D
 var parameters: Dictionary
@@ -11,7 +12,8 @@ var last_materials: Array = []
 var last_visible: Array = []
 static var palette_meshes: Dictionary = {}
 func configure(map_root: Node3D, profile: Dictionary) -> void:
-	process_mode = Node.PROCESS_MODE_PAUSABLE
+	_vr_changed(VR.active)
+	if not VR.changed.is_connected(_vr_changed): VR.changed.connect(_vr_changed)
 	source = map_root; parameters = profile
 	if trig.is_empty(): trig = JSON.parse_string(FileAccess.get_file_as_string("res://assets/levels/visibility_math.json"))["trig4096"]
 	var pixels := PackedByteArray(); pixels.resize(128 * 128); texture = ImageTexture.create_from_image(Image.create_from_data(128, 128, false, Image.FORMAT_L8, pixels))
@@ -33,10 +35,15 @@ func _register(mesh: MeshInstance3D) -> void:
 			for offset: int in palette["offsets"]: table.append(variants.find(offset))
 			material.set_shader_parameter("native_palette_enabled", true); material.set_shader_parameter("native_palette_atlas", load(atlas_path)); material.set_shader_parameter("native_palette_layers", palette["variants"].size()); material.set_shader_parameter("native_palette_offsets", table); material.set_shader_parameter("native_palette_bucket_shift", int(palette["bucket_shift"])); material.set_shader_parameter("native_depth_cue_shift", int(parameters["depth_shift"]))
 		material.set_shader_parameter("native_map_cells", texture); material.set_shader_parameter("native_map_world_to_local", source.global_transform.affine_inverse()); material.set_shader_parameter("native_map_terrain", placement < 0); surfaces.append({"mesh": mesh, "surface": surface, "placement": placement, "cells": _placement_cells(placement), "resource": mesh.mesh}); last_materials.append(material); last_visible.append(-1)
+## In the headset the culling follows the head even while the game is paused.
+func _vr_changed(active: bool) -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS if active else Node.PROCESS_MODE_PAUSABLE
+	if is_inside_tree(): _process.call_deferred(0.0)
 func _process(_delta: float) -> void:
 	if not is_instance_valid(source) or not source.is_visible_in_tree(): return
-	var camera := get_viewport().get_camera_3d()
+	var camera := View.camera(self)
 	if camera == null: return
+	if VR.active and camera == VR.head: _around(camera); return
 	var local := source.to_local(camera.global_position); var forward := source.global_basis.inverse() * -camera.global_basis.z
 	var position := Vector3i(roundi(-local.x * 256), roundi(-local.y * 256), roundi(local.z * 256)); var yaw := roundi(atan2(-forward.x, forward.z) * 4096.0 / TAU) & 4095; var pitch := roundi(asin(clampf(forward.y, -1, 1)) * 4096.0 / TAU) & 4095
 	var projection := camera.get_camera_projection(); var lens_scale := maxf(1.0, 256.0 / (106.0 * absf(projection.x.x)))
@@ -53,6 +60,18 @@ func _process(_delta: float) -> void:
 			var lateral := absf(view.x * 256); var reach := width * lens_scale + (1024.0 if lens_scale > 1.0 else 0.0)  # a widened lens needs a tile of margin so a placement still on screen keeps a marked corner cell
 			if pixels[index] == 0 and depth >= 0 and lateral > width and lateral <= reach: pixels[index] = 255
 			if depth >= depth_limit or lateral > reach: pixels[index] = 0
+	_apply(pixels)
+## The headset can turn anywhere: every cell inside the draw distance stays, in a circle around the head.
+func _around(camera: Camera3D) -> void:
+	var local := source.to_local(camera.global_position); var place := Vector2i(roundi(-local.x * 256), roundi(local.z * 256)); var current := [place / 128, source.global_transform]
+	if current == previous: return
+	previous = current
+	var visibility: Dictionary = parameters["visibility"]; var bounds: Array = visibility["window"]["grid_bounds"]; var reach := mini(int(visibility["map_cell_ot_depth_limit"]) << 2, 16384) + 512; var pixels := PackedByteArray(); pixels.resize(128 * 128)
+	for z in range(int(bounds[1]), int(bounds[3]) + 1):
+		for x in range(int(bounds[0]), int(bounds[2]) + 1):
+			if (Vector2i(x * 512 - 32512, z * 512 - 32512) - place).length_squared() <= reach * reach: pixels[z * 128 + x] = 255
+	_apply(pixels)
+func _apply(pixels: PackedByteArray) -> void:
 	var world := source.global_transform; var world_changed: bool = world != last_world; var cells_changed: bool = pixels != last_pixels
 	if cells_changed: last_pixels = pixels; texture.update(Image.create_from_data(128, 128, false, Image.FORMAT_L8, pixels))
 	if world_changed: last_world = world

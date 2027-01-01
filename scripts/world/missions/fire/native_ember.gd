@@ -58,9 +58,9 @@ func _local(raw: Vector3i) -> Vector3: return Vector3(-raw.x, -raw.y, raw.z) / 2
 func _apply() -> void: position = _local(pos); hit_center = global_position
 func _draw() -> void:
 	var mesh := sprite.mesh as ImmediateMesh; mesh.clear_surfaces()
-	var camera := get_viewport().get_camera_3d(); var frame: Dictionary = _frames()[frame_index]
+	var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self); var frame: Dictionary = _frames()[frame_index]
 	if camera == null or atlas == null or frame.get("atlas_id") == null: return
-	var uv: Array = mission["fire"]["atlas_frames"][int(frame["atlas_id"])]["uv"]; var half := float(size) / 512.0; var right := camera.global_basis.x * half; var up := camera.global_basis.y * half; var texture_size := atlas.get_size(); var center := global_position
+	var uv: Array = mission["fire"]["atlas_frames"][int(frame["atlas_id"])]["uv"]; var half := float(size) / 512.0; var turn: Basis = preload("res://scripts/world/rendering/vr_view.gd").facing(camera, global_position); var right := turn.x * half; var up := turn.y * half; var texture_size := atlas.get_size(); var center := global_position
 	var rect := Rect2(float(uv[0]) / texture_size.x, float(uv[1]) / texture_size.y, float(uv[2]) / texture_size.x, float(uv[3]) / texture_size.y)
 	var corners := [center - right + up, center + right + up, center - right - up, center + right - up]; var uvs := [rect.position, Vector2(rect.end.x, rect.position.y), Vector2(rect.position.x, rect.end.y), rect.end]
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)

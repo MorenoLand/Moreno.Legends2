@@ -31,7 +31,7 @@ func native_tick(value: int) -> void:
 		if effect["tracks"].has(angle): var offset: Array = effect["offset_raw"]; puffs.append({"track": effect["tracks"][angle], "age": 0, "origin": parent.global_position + Vector3(-float(offset[0]), -float(offset[1]), float(offset[2])) / 256.0})
 	counter += 1
 func _process(_delta: float) -> void:
-	var view := get_viewport().get_camera_3d(); var parent := get_parent() as Node3D; (mesh as ArrayMesh).clear_surfaces()
+	var view: Camera3D = VR.view_camera() if VR.active and get_viewport() == get_tree().root else get_viewport().get_camera_3d(); var parent := get_parent() as Node3D; (mesh as ArrayMesh).clear_surfaces()
 	if view == null or parent == null: return
 	var sprites: Array = []
 	if effect.has("tracks"):

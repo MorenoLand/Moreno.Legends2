@@ -1,4 +1,5 @@
 extends Node3D
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 const TICK := 1.0 / 25.0
 const RAW_UNIT := 256.0
 var frames: Array = []
@@ -31,16 +32,17 @@ func _group(polygon: Dictionary) -> ImmediateMesh:
 	return groups[key]
 func _draw() -> void:
 	for mesh: ImmediateMesh in groups.values(): mesh.clear_surfaces()
-	var camera := get_viewport().get_camera_3d()
+	var camera := View.camera(self)
 	if camera == null or frame >= frames.size(): return
-	var right := camera.global_basis.x * factor / RAW_UNIT; var up := camera.global_basis.y * factor / RAW_UNIT; var open: Array = []
+	var turns: Array[Basis] = []; var open: Array = []
+	for anchor in anchors: turns.append(View.facing(camera, anchor))
 	for polygon: Dictionary in frames[frame]:
 		var mesh := _group(polygon)
 		if not mesh in open: mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES); open.append(mesh)
-		var textured: bool = polygon.has("uvs"); var weight := 1.0 / 128.0 if textured else 1.0 / 255.0; var alpha := 0.5 if polygon["semi"] and int(polygon["blend"]) == 0 else 1.0; var light := 0.25 if polygon["semi"] and int(polygon["blend"]) == 3 else 1.0
+		var place := mini(int(polygon.get("anchor", 0)), anchors.size() - 1); var right := turns[place].x * factor / RAW_UNIT; var up := turns[place].y * factor / RAW_UNIT; var textured: bool = polygon.has("uvs"); var weight := 1.0 / 128.0 if textured else 1.0 / 255.0; var alpha := 0.5 if polygon["semi"] and int(polygon["blend"]) == 0 else 1.0; var light := 0.25 if polygon["semi"] and int(polygon["blend"]) == 3 else 1.0
 		for index in [0, 1, 2, 1, 2, 3]:
 			var vertex: Array = polygon["vertices"][index]; var color: Array = polygon["colors"][index]
 			mesh.surface_set_color(Color(float(color[0]) * weight * light, float(color[1]) * weight * light, float(color[2]) * weight * light, alpha))
 			if textured: mesh.surface_set_uv(Vector2(float(polygon["uvs"][index][0]) / 256.0, float(polygon["uvs"][index][1]) / 256.0))
-			mesh.surface_add_vertex(anchors[mini(int(polygon.get("anchor", 0)), anchors.size() - 1)] + right * float(vertex[0]) - up * float(vertex[1]))
+			mesh.surface_add_vertex(anchors[place] + right * float(vertex[0]) - up * float(vertex[1]))
 	for mesh: ImmediateMesh in open: mesh.surface_end()

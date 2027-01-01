@@ -49,8 +49,8 @@ func _scale_vertices() -> void:
 	vertices = PackedVector3Array()
 	for point in raw_vertices: vertices.append(point * float(size))
 func _process(_delta: float) -> void:
-	var camera := get_viewport().get_camera_3d()
-	if halo != null and camera != null: halo.global_transform = Transform3D(camera.global_basis, visual.global_position)
+	var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self)
+	if halo != null and camera != null: halo.global_transform = Transform3D(preload("res://scripts/world/rendering/vr_view.gd").facing(camera, visual.global_position), visual.global_position)
 func _physics_process(delta: float) -> void:
 	if target == null: return
 	age += delta; accumulator += delta
@@ -100,7 +100,7 @@ func _tick_motion(distance: float) -> void:
 func _rebuild_mesh() -> void:
 	# SLES 0x8003A2DC: gouraud GP0 0x32/0x3A faces with DR_MODE 0xE1000200 (semi-transparency B/2+F/2), four per-vertex colours cycling between the 0x8006B060 pair (index = type for money, 7 energy, 8 health), depth ordered by AVSZ; energy/health first emit a 0x2E glow sprite (0x8003A82C / 0x8003ACD8).
 	var group := int(source["group"]); var pair: Array = data["colors"][int(source["type"]) if group == 0 else 7 if group == 1 else 8]
-	var colors := PackedColorArray(); var output := PackedVector3Array(); var order: Array = range(faces.size()); var camera := get_viewport().get_camera_3d(); var depths := {}
+	var colors := PackedColorArray(); var output := PackedVector3Array(); var order: Array = range(faces.size()); var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self); var depths := {}
 	for face in order:
 		var center := Vector3.ZERO
 		for index in faces[face]: center += vertices[int(index)]

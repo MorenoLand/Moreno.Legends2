@@ -180,6 +180,18 @@ const statusWindow = (function () {
 	};
 }());
 
+// Browsers with a headset but no WebXR projection layers need the layers polyfill before a session starts.
+function prepareXR() {
+	if (!navigator.xr || (window.XRWebGLBinding && XRWebGLBinding.prototype.createProjectionLayer)) return Promise.resolve();
+	return new Promise((resolve) => {
+		const script = document.createElement('script');
+		script.src = 'webxr-layers-polyfill.min.js';
+		script.onload = () => { try { new WebXRLayersPolyfill(); } catch (err) { console.error(err); } resolve(); };
+		script.onerror = () => resolve();
+		document.head.appendChild(script);
+	});
+}
+
 (function () {
 	const statusOverlay = document.getElementById('status');
 
@@ -249,7 +261,7 @@ const statusWindow = (function () {
 		}
 	} else {
 		setStatusMode('progress');
-		engine.startGame({
+		prepareXR().then(() => engine.startGame({
 			'onProgress': function (current, total) {
 				if (current > 0 && total > 0) {
 					statusWindow.setProgress(current / total, (current / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(1) + ' MB');
@@ -260,7 +272,7 @@ const statusWindow = (function () {
 					statusWindow.setTitle('Starting Legends...');
 				}
 			},
-		}).then(() => {
+		})).then(() => {
 			setStatusMode('hidden');
 		}, displayFailureNotice);
 	}

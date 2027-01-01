@@ -13,7 +13,7 @@ static func spawn(turret: Node, origin: Vector3, spawn_yaw: int, spawn_lift: int
 func configure(gameplay: Node, origin: Vector3, spawn_yaw: int, spawn_lift: int, spawn_forward: int) -> void:
 	host = gameplay; top_level = true; global_position = origin; yaw = spawn_yaw; lift = spawn_lift; forward = spawn_forward
 	var texture := load("res://assets/levels/ST13/effect_projectile.png") as Texture2D
-	sprite = Sprite3D.new(); sprite.texture = texture; sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED; sprite.shaded = false; sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST; sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD; sprite.pixel_size = 40.0 / 256.0 / 24.0; add_child(sprite)
+	sprite = Sprite3D.new(); sprite.texture = texture; sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED; sprite.shaded = false; sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST; sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD; sprite.pixel_size = 40.0 / 256.0 / 24.0; add_child(sprite); preload("res://scripts/world/rendering/vr_view.gd").upright(sprite)
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(host) or bool(host.loading): return
 	elapsed += delta * 25.0

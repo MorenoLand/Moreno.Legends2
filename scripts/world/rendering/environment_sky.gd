@@ -1,4 +1,5 @@
 extends Node
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 var environment: Environment
 var previous_background := Environment.BG_COLOR
 var previous_sky: Sky
@@ -6,13 +7,14 @@ var material: ShaderMaterial
 var sky: Sky
 var flying := false
 var canvas_backdrop := false
+var immersed := false
 var clear_black := false
 # A parked Flutter shows the dock (not the flight sky) through its windows and door.
 var parked := false
 func configure(view_camera: Camera3D, view_environment: Environment) -> bool:
 	environment = view_environment
 	if not is_instance_valid(view_camera) or environment == null: return false
-	set_meta("sky_profile", "flight_cloud_layer")
+	set_meta("sky_profile", "flight_cloud_layer"); process_mode = Node.PROCESS_MODE_ALWAYS
 	var path := "res://assets/opening/effects/ST02/atmosphere_1_primary.png"
 	if not ResourceLoader.exists(path, "Texture2D"): push_error("Missing flight cloud texture: " + path); return false
 	previous_background = environment.background_mode; previous_sky = environment.sky
@@ -37,9 +39,14 @@ func set_clear_black(active: bool) -> void:
 # The original frame's own backdrop strips (the runner host draws them on a canvas layer below the 3D view) replace the generic sky while they exist.
 func set_canvas_backdrop(active: bool) -> void:
 	if environment == null or active == canvas_backdrop: return
-	canvas_backdrop = active
-	if active: environment.background_mode = Environment.BG_CANVAS; environment.background_canvas_max_layer = -1
+	canvas_backdrop = active; immersed = View.immersed()
+	if active: environment.background_mode = Environment.BG_COLOR if immersed else Environment.BG_CANVAS; environment.background_canvas_max_layer = -1
 	else: set_flying(flying)
+## In the headset RunnerBackdrop and RunnerEffects draw the backdrop as a dome, so the environment shows no canvas there.
+func _process(_delta: float) -> void:
+	if View.immersed() == immersed: return
+	immersed = not immersed
+	if environment != null and canvas_backdrop: environment.background_mode = Environment.BG_COLOR if immersed else Environment.BG_CANVAS
 func _exit_tree() -> void:
 	if environment != null and environment.sky == sky: environment.background_mode = previous_background; environment.sky = previous_sky
 func set_fog(enabled: bool, native_depth_queue: Dictionary = {}, traced_depth_queue := false) -> void:

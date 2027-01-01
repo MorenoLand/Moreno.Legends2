@@ -16,7 +16,7 @@ func _physics_process(delta: float) -> void:
 	while accumulator >= 1.0: accumulator -= 1.0; if _in_view(): _rebuild()
 func _in_view() -> bool:
 	var camera := get_viewport().get_camera_3d()
-	if camera == null: return true
+	if camera == null or VR.active: return true
 	for offset in [-700, -200, 320, 800, 1300]:
 		if camera.is_position_in_frustum(to_global(_point(origin_raw + Vector3i(offset, -266, 0)))): return true
 	return false

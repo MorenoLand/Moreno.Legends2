@@ -15,7 +15,7 @@ func configure(gameplay: Node, point: Vector3, size_param: int, hit_damage: int)
 	host = gameplay; top_level = true; global_position = point; scale_param = size_param; damage = hit_damage
 	var texture := load("res://assets/levels/ST13/effect_burst.png") as Texture2D
 	atlas = AtlasTexture.new(); atlas.atlas = texture; atlas.region = Rect2(0, 0, 48, 48)
-	sprite = Sprite3D.new(); sprite.texture = atlas; sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED; sprite.shaded = false; sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST; sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD; add_child(sprite)
+	sprite = Sprite3D.new(); sprite.texture = atlas; sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED; sprite.shaded = false; sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST; sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD; add_child(sprite); preload("res://scripts/world/rendering/vr_view.gd").upright(sprite)
 	if scale_param == 0:
 		radius_raw = 16; remaining = 15; sprite.pixel_size = 128.0 / 256.0 / 48.0; host.audio.play_at(0x89, point)
 	else:

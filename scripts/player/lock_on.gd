@@ -91,7 +91,7 @@ func _search() -> Node3D:
 	return best_screen if best_screen != null else best_near
 func _draw_reticle() -> void:
 	var immediate := mesh.mesh as ImmediateMesh; immediate.clear_surfaces()
-	var camera := get_viewport().get_camera_3d()
+	var camera: Camera3D = VR.view_camera() if VR.active else get_viewport().get_camera_3d()
 	if not is_instance_valid(target) or camera == null: return
 	# SLES 0x8003BC6C tests the mode byte GAME 0x800CF4A8 stores at player+0x19E, not the equipped weapon or its usability.
 	var special: bool = player.special_mode != 0

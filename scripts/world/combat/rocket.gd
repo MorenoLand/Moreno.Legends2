@@ -102,9 +102,9 @@ func _plain(model: Node3D) -> void:
 func _corner(index: int, radius: float) -> Vector2: return [Vector2(-radius, -radius), Vector2(radius + 1.0, -radius), Vector2(radius + 1.0, radius + 1.0), Vector2(-radius, radius + 1.0)][index]
 func _draw_trail() -> void:
 	var mesh := trail.mesh as ImmediateMesh; mesh.clear_surfaces()
-	var camera := get_viewport().get_camera_3d(); var settings: Dictionary = data["trail"]
+	var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self); var settings: Dictionary = data["trail"]
 	if camera == null or exploding or history.size() < 2: return
-	var right := camera.global_basis.x / SIZE_UNIT; var up := camera.global_basis.y / SIZE_UNIT; var count := mini(history.size() - 1, int(settings["historyCap"])); var newer_radius := float(settings["headScale"][1])
+	var turn: Basis = preload("res://scripts/world/rendering/vr_view.gd").facing(camera, history[0]); var right := turn.x / SIZE_UNIT; var up := turn.y / SIZE_UNIT; var count := mini(history.size() - 1, int(settings["historyCap"])); var newer_radius := float(settings["headScale"][1])
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for segment in count:
 		var newer := history[segment]; var older := history[segment + 1]; var older_radius := float(int(settings["segmentScale"][1]) * (int(settings["fade"]) - ((count - segment) >> 1)))

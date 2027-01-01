@@ -109,11 +109,11 @@ func _exit_tree() -> void:
 func _draw() -> void:
 	if sprite == null: return
 	var mesh := sprite.mesh as ImmediateMesh; mesh.clear_surfaces()
-	var camera := get_viewport().get_camera_3d()
+	var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self)
 	if dying >= 0 or camera == null or atlas == null: return
 	var fire: Dictionary = mission["fire"]; var frame: Dictionary = fire["sprite"]["by_size"][size]["frames"][frame_index]; var source: Dictionary = fire["atlas_frames"][int(frame["atlas_id"])]; var uv: Array = source["uv"]
 	var half := float((strength >> 4) - (strength >> 6)) / 512.0; var center := global_position + Vector3.UP * float(strength >> 5) / 256.0
-	var right := camera.global_basis.x * half; var up := camera.global_basis.y * half; var atlas_size := atlas.get_size()
+	var turn: Basis = preload("res://scripts/world/rendering/vr_view.gd").facing(camera, center); var right := turn.x * half; var up := turn.y * half; var atlas_size := atlas.get_size()
 	var rect := Rect2(float(uv[0]) / atlas_size.x, float(uv[1]) / atlas_size.y, float(uv[2]) / atlas_size.x, float(uv[3]) / atlas_size.y)
 	var corners := [center - right + up, center + right + up, center - right - up, center + right - up]; var uvs := [rect.position, Vector2(rect.end.x, rect.position.y), Vector2(rect.position.x, rect.end.y), rect.end]
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)

@@ -1,4 +1,5 @@
 extends MeshInstance3D
+const View := preload("res://scripts/world/rendering/vr_view.gd")
 var history: Array[Vector3] = []
 var native_offset := Vector3.ZERO
 var owner_actor: Node3D
@@ -11,12 +12,11 @@ func native_tick(neck_yaw: int) -> void:
 	history.push_front(owner_actor.global_position + offset)
 	if history.size() > 26: history.pop_back()
 	var geometry := mesh as ImmediateMesh; geometry.clear_surfaces()
-	var camera := get_viewport().get_camera_3d()
+	var camera := View.camera(self)
 	if history.size() < 2 or camera == null: return
-	geometry.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	geometry.surface_begin(Mesh.PRIMITIVE_TRIANGLES); var turn := View.facing(camera, history[0]); var right := turn.x; var up := turn.y
 	for index in range(history.size() - 1):
 		var width_a := 24.0 if index == 0 else 3.0 * (16 - ((history.size() - index) >> 1)); var width_b := 3.0 * (16 - ((history.size() - index - 1) >> 1))
-		var right := camera.global_basis.x; var up := camera.global_basis.y
 		var corners_a := [history[index] + (-right - up) * width_a / 256.0, history[index] + (right - up) * width_a / 256.0, history[index] + (right + up) * width_a / 256.0, history[index] + (-right + up) * width_a / 256.0]
 		var corners_b := [history[index + 1] + (-right - up) * width_b / 256.0, history[index + 1] + (right - up) * width_b / 256.0, history[index + 1] + (right + up) * width_b / 256.0, history[index + 1] + (-right + up) * width_b / 256.0]
 		var shade_a := maxf(52.0 - index * 2, 0) / 255.0; var shade_b := maxf(54.0 - index * 2, 0) / 255.0

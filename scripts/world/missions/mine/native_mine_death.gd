@@ -27,4 +27,4 @@ func _spawn_burst() -> void:
 	var material := StandardMaterial3D.new(); material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED; material.billboard_keep_scale = true; material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST; material.albedo_texture = texture; sprite.material_override = material
 	sprite.position = Vector3(-((_random() & 511) - 256), -((_random() & 511) - 256), (_random() & 511) - 256) * radius / 65536.0
 	var size := 64 + (_random() & 127); sprite.scale = Vector3.ONE * sqrt(2.0) * size / 48.0
-	add_child(sprite); bursts.append({"node": sprite, "atlas": atlas, "remaining": 8}); sound_requested.emit(0x89, sprite.global_position)
+	add_child(sprite); preload("res://scripts/world/rendering/vr_view.gd").upright(sprite); bursts.append({"node": sprite, "atlas": atlas, "remaining": 8}); sound_requested.emit(0x89, sprite.global_position)

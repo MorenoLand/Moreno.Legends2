@@ -144,10 +144,10 @@ func _emit_gauge() -> void:
 func refill_energy() -> void:
 	tank = capacity; _emit_gauge()
 func _draw() -> void:
-	var camera := get_viewport().get_camera_3d()
+	var camera: Camera3D = preload("res://scripts/world/rendering/vr_view.gd").camera(self)
 	if camera == null: return
 	global_transform = Transform3D.IDENTITY
-	var right := camera.global_basis.x; var up := camera.global_basis.y
+	var turn: Basis = preload("res://scripts/world/rendering/vr_view.gd").facing(camera, points[points.size() >> 1]) if not points.is_empty() else camera.global_basis; var right := turn.x; var up := turn.y
 	var stream := stream_mesh.mesh as ImmediateMesh; stream.clear_surfaces()
 	var render: Dictionary = data["stream"]["render"]; var base: Array = render["rgb"]["value"]; var step: Array = render["rgbStepPerSegment"]["value"]; var drawn := false
 	for index in range(detach, count):

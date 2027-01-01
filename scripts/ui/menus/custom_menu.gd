@@ -14,6 +14,7 @@ var surface: Control
 var pages: Dictionary = {}
 var active_page := "extra"
 var option_list: Control
+var vr_rows := false
 var help_label: Label
 var back_row: Control
 var gear: Texture2D
@@ -112,6 +113,10 @@ func _build_options() -> void:
 	help_label.clip_text = true
 	surface.add_child(help_label)
 	option_list.help_changed.connect(func(text: String): help_label.text = text)
+	_build_rows()
+	_configure_vr()
+func _build_rows() -> void:
+	vr_rows = VR.available() or VR.active
 	var rows: Array = [{"kind": "heading", "label": "Game"}]
 	for entry: Array in [["controller", "Controller", ["A", "B", "C"], "Select the controller layout."], ["view", "Camera direction", ["Reverse", "Normal"], "Select the camera direction."], ["buster_lock_on", "Buster lock-on", ["Manual", "Auto"], "Select how the Buster locks on."], ["special_lock_on", "Special weapon lock-on", ["Manual", "Auto"], "Select how special weapons lock on."], ["vibration", "Vibration", ["On", "Off"], "Turn vibration on or off."], ["sound", "Sound", ["Stereo", "Monaural"], "Select the sound output."]]:
 		var key := str(entry[0])
@@ -125,10 +130,16 @@ func _build_options() -> void:
 		var key := str(entry[0])
 		rows.append({"kind": "range", "label": entry[1], "min": entry[2], "max": entry[3], "step": 1, "help": entry[4], "silent": true, "get": func(): return int(host.options.values[key]), "set": func(value): host.options._set_value(key, value)})
 	rows.append({"kind": "range", "label": "Camera FOV", "min": 45, "max": 100, "step": 1, "help": "Adjust the field of view.", "get": func(): return int(host.settings.get_value("camera", "fov", 65)), "set": func(value): _fov_changed(float(value))})
-	rows.append({"kind": "choice", "label": "First person", "choices": ["Off", "On"], "help": "Play from a first person view.", "get": func(): return int(bool(host.settings.get_value("camera", "first_person", false))), "set": func(value): _first_person_changed(value == 1)})
+	rows.append({"kind": "choice", "label": "First person", "choices": ["Off", "On"], "help": "Play from a first person view. V, the right stick button or, in VR, the right stick pulled down switches it during play.", "get": func(): return int(bool(host.settings.get_value("camera", "first_person", false))), "set": func(value): _first_person_changed(value == 1)})
 	rows.append({"kind": "choice", "label": "Fullscreen", "choices": ["Off", "On"], "help": "Switch between windowed and fullscreen.", "get": func(): return int(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN), "set": func(value): DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if value == 1 else DisplayServer.WINDOW_MODE_WINDOWED)})
 	rows.append({"kind": "heading", "label": "Controls"})
 	rows.append({"kind": "range", "label": "Mouse sensitivity", "min": 0.0005, "max": 0.01, "step": 0.0005, "float": true, "scale": 10000.0, "format": "%d", "help": "Adjust the mouse look speed.", "get": func(): return float(host.settings.get_value("controls", "mouse_sensitivity", 0.003)), "set": func(value): host._sensitivity_changed(float(value))})
+	if vr_rows:
+		rows.append({"kind": "heading", "label": "VR"})
+		if OS.get_name() != "Android": rows.append({"kind": "choice", "label": "VR", "choices": ["Off", "On"], "help": "Play in the headset. Chosen during play, it begins with the next start of the game." if VR.needs_restart() else "Play in the headset.", "get": func(): return int(VR.active or not OS.has_feature("web") and bool(host.settings.get_value("vr", "vr_enabled", false))), "set": func(value): _vr_changed(value == 1)})
+		rows.append({"kind": "range", "label": "View size", "min": 0.5, "max": 2.0, "step": 0.1, "float": true, "format": "%.1f", "help": "Adjust your size in the world. Higher makes the world look smaller.", "get": func(): return float(host.settings.get_value("vr", "world_scale", 1.0)), "set": func(value): _vr_scale_changed(float(value))})
+		rows.append({"kind": "choice", "label": "Turning", "choices": ["Smooth", "Steps"], "help": "Select how the right stick turns the view.", "get": func(): return int(bool(host.settings.get_value("vr", "snap_turn", false))), "set": func(value): _vr_turn_changed(value == 1)})
+		rows.append({"kind": "action", "label": "Recentre", "help": "Face forward from where you look now.", "do": func(): VR.recenter()})
 	rows.append({"kind": "heading", "label": "Online"})
 	rows.append({"kind": "choice", "label": "Discord status", "choices": ["On", "Off"], "help": "Show what you are playing on Discord.", "get": func(): return 0 if DiscordPresence.enabled else 1, "set": func(value): _discord_changed(value == 0)})
 	rows.append({"kind": "heading", "label": ""})
@@ -148,7 +159,9 @@ func _page(key: String) -> VBoxContainer:
 func open_page(key: String) -> void:
 	if not pages.has(key): return
 	active_page = key
-	if key == "extra": sync_game_options()
+	if key == "extra":
+		if vr_rows != (VR.available() or VR.active): _build_rows()
+		sync_game_options()
 	for page in pages:
 		pages[page].visible = page == key
 		if pages[page].has_meta("scroll_wrapper"): pages[page].get_meta("scroll_wrapper").visible = page == key
@@ -271,10 +284,43 @@ func _discord_changed(value: bool) -> void:
 	host.settings.set_value("interface", "discord_status", value)
 	host.settings.save("user://settings.cfg")
 	DiscordPresence.set_enabled(value)
+func _configure_vr() -> void:
+	VR.world_scale = float(host.settings.get_value("vr", "world_scale", 1.0))
+	VR.set_meta("snap_turn", bool(host.settings.get_value("vr", "snap_turn", false)))
+	VR.changed.connect(_vr_session_changed)
+	if bool(host.settings.get_value("vr", "vr_enabled", false)) and not OS.has_feature("web") and not VR.active and VR.available(): VR.start.call_deferred()
+func _store_vr(key: String, value: Variant) -> void:
+	host.settings.set_value("vr", key, value)
+	host.settings.save("user://settings.cfg")
+func _vr_changed(value: bool) -> void:
+	if not value:
+		_store_vr("vr_enabled", false)
+		if VR.active: VR.stop()
+		return
+	if VR.active: return
+	if VR.needs_restart():
+		_store_vr("vr_enabled", true)
+		if not is_instance_valid(host.gameplay): VR.start()
+	elif VR.start(): _store_vr("vr_enabled", true)
+func _vr_session_changed(active: bool) -> void:
+	if active: _apply_snap_turn()
+	else: _store_vr("vr_enabled", false)
+	sync_game_options()
+func _vr_scale_changed(value: float) -> void:
+	VR.world_scale = value
+	_store_vr("world_scale", value)
+func _vr_turn_changed(value: bool) -> void:
+	VR.set_meta("snap_turn", value)
+	_store_vr("snap_turn", value)
+	_apply_snap_turn()
+func _apply_snap_turn() -> void:
+	for child in VR.get_children():
+		if "snap_turn" in child: child.snap_turn = bool(VR.get_meta("snap_turn", false))
 func _fov_changed(value: float) -> void:
 	host.settings.set_value("camera", "fov", value)
 	host.settings.save("user://settings.cfg")
 	if is_instance_valid(host.gameplay): host.gameplay.player.camera.fov = value
+func toggle_first_person() -> void: _first_person_changed(not bool(host.settings.get_value("camera", "first_person", false)))
 func _first_person_changed(value: bool) -> void:
 	host.settings.set_value("camera", "first_person", value)
 	host.settings.save("user://settings.cfg")

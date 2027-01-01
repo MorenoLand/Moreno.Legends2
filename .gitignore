@@ -34,3 +34,6 @@ assets/fades/
 !assets/achievements/**
 SESSION*/
 assets/runner/
+packs/
+android/
+addons/godotopenxrvendors/
