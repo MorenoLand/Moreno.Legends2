@@ -76,14 +76,15 @@ func set_follow(mode: String) -> void:
 func set_fade(source: Object, color: Color) -> void:
 	if color.a > 0.0: fades[source.get_instance_id()] = color
 	else: fades.erase(source.get_instance_id())
-## OpenXR only loads at engine start and wakes the headset's runtime, so the desktop game loads it only after VR was asked for.
+## OpenXR only loads at engine start and wakes the headset's runtime, so the desktop game loads it only after VR was asked for. The new process starts before this one closes, because an editor ends its run with the first.
 func _relaunch() -> void:
-	relaunching = true; var user_args := OS.get_cmdline_user_args(); var args := PackedStringArray(["--xr-mode", "on"])
+	var user_args := OS.get_cmdline_user_args(); var args := PackedStringArray(["--xr-mode", "on"])
 	if OS.has_feature("editor"): args.append_array(PackedStringArray(["--path", ProjectSettings.globalize_path("res://")]))
 	args.append("--"); args.append_array(user_args)
 	for flag: String in ["--vr", READY_FLAG]:
 		if not user_args.has(flag): args.append(flag)
-	OS.set_restart_on_exit(true, args); get_tree().root.propagate_notification.call_deferred(NOTIFICATION_WM_CLOSE_REQUEST)
+	if OS.create_process(OS.get_executable_path(), args) < 0: changed.emit(false); return
+	relaunching = true; get_tree().root.propagate_notification.call_deferred(NOTIFICATION_WM_CLOSE_REQUEST)
 func _runtime_installed() -> bool:
 	if runtime_state < 0: runtime_state = int(_find_runtime())
 	return runtime_state == 1
