@@ -148,7 +148,7 @@ func _mirror() -> void:
 	if viewport == null: return
 	var root := get_tree().root; RenderingServer.viewport_set_update_mode(root.get_viewport_rid(), RenderingServer.VIEWPORT_UPDATE_ALWAYS)
 	if OS.has_feature("web"): return
-	RenderingServer.viewport_attach_to_screen(root.get_viewport_rid(), Rect2()); RenderingServer.viewport_attach_to_screen(viewport.get_viewport_rid(), Rect2(Rect2i(Vector2i.ZERO, root.size)))
+	RenderingServer.viewport_attach_to_screen(root.get_viewport_rid(), Rect2(), DisplayServer.INVALID_WINDOW_ID); RenderingServer.viewport_attach_to_screen(viewport.get_viewport_rid(), Rect2(Rect2i(Vector2i.ZERO, root.size)))
 func _match_refresh() -> void:
 	if not active: return
 	var rate := float(interface.call("get_display_refresh_rate")); var best := rate
